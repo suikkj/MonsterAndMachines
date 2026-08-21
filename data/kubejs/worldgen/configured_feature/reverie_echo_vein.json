@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:multiface_growth",
+  "config": {
+    "block": "deeperdarker:echo_vein",
+    "search_range": 10,
+    "can_place_on_floor": false,
+    "can_place_on_ceiling": false,
+    "can_place_on_wall": true,
+    "chance_of_spreading": 0.5,
+    "faces": 6,
+    "can_be_placed_on": [
+      "deeperdarker:sculk_stone",
+      "minecraft:sculk",
+      "minecraft:deepslate",
+      "minecraft:stone",
+      "minecraft:calcite"
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+*.log
+crash-*
+*.pyc
+__pycache__/
+.DS_Store

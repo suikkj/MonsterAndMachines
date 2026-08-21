@@ -1,0 +1,11 @@
+{
+  "type": "kubejs:reverie_type",
+  "generator": {
+    "type": "minecraft:noise",
+    "settings": "kubejs:reverie_noise",
+    "biome_source": {
+      "type": "minecraft:fixed",
+      "biome": "kubejs:reverie_sculk"
+    }
+  }
+}
