@@ -1,0 +1,772 @@
+// ============================================================================
+//  DreamMaze — eventos de terror (servidor)
+//
+//  Arquivo independente: le global.dreammaze (api + cfg) e so age dentro da
+//  dimensao dreammaze. Se o DreamMaze nao carregou, avisa e nao faz nada.
+//
+//  Nao usar const/let (Rhino reavalia o script no mesmo contexto).
+// ============================================================================
+(function () {
+
+  var DMZ = null
+  try { DMZ = global.dreammaze } catch (e) { DMZ = null }
+  if (!DMZ || !DMZ.api) {
+    console.warn('[Horror] DreamMaze ausente — eventos de terror desligados')
+    return
+  }
+  var A = DMZ.api
+  var CFG = DMZ.cfg
+  var BP = Java.loadClass('net.minecraft.core.BlockPos')
+  var DMZ_DIM = 'dreammaze:dreammaze'
+
+  var H = {
+    on: true,
+    t: 0,
+    jobs: [],
+    cd: {},
+    dormindo: {},
+    chunk: {},
+    setor: {},
+    visitas: {},
+    proximo: {},
+    stats: { foot: 0, torch: 0, collapse: 0, seal: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
+  }
+  DMZ.horror = H
+
+  // ------------------------------------------------------------- utilidades --
+  function srv(l) { try { return l.getServer() } catch (e) { return null } }
+  function isDream(l) { try { return String(l.dimension).indexOf('dreammaze') >= 0 } catch (e) { return false } }
+  function fOf(y) { return Math.floor(y / CFG.fpitch) }
+  function bst(l, x, y, z) { try { return l.getBlockState(new BP(x, y, z)) } catch (e) { return null } }
+  function solido(l, x, y, z) { var s = bst(l, x, y, z); return s != null && !s.isAir() }
+  function ar(l, x, y, z) { var s = bst(l, x, y, z); return s == null || s.isAir() }
+  function snd(l, x, y, z, id, vol, pitch) {
+    try { l.playSound(null, x, y, z, id, 'ambient', vol, pitch) } catch (e) { }
+  }
+  function cmd(s, c) { try { s.runCommandSilent(c) } catch (e) { } }
+  function later(d, fn) { H.jobs.push({ at: H.t + d, fn: fn }) }
+  function cdOk(k, espera) {
+    var at = H.cd[k] || 0
+    if (H.t < at) return false
+    H.cd[k] = H.t + espera
+    return true
+  }
+  function players(server) {
+    var out = []
+    try {
+      var it = server.getPlayerList().getPlayers().iterator()
+      while (it.hasNext()) out.push(it.next())
+    } catch (e) { }
+    return out
+  }
+  function airState() {
+    try { return A.stateOfSpec('minecraft:air') } catch (e) { return null }
+  }
+  function blocoDeFundo(f) {
+    if (f === 4) return 'minecraft:deepslate_bricks'
+    if (f === 5) return 'minecraft:spruce_planks'
+    if (f === 2) return 'minecraft:smooth_quartz'
+    return 'minecraft:stone_bricks'
+  }
+  function nome(p) { try { return String(p.username) } catch (e) { return String(p.getName().getString()) } }
+
+  // nome do mod Fakename: ele grava em getPersistentData().getString('fakename')
+  // (FakenameEvents.renderName le exatamente essa chave), NAO no perfil da conta.
+  function nomeFake(p) {
+    var t = ''
+    try {
+      var pd = p.getPersistentData()
+      if (pd != null) t = String(pd.getString('fakename'))
+    } catch (e) { t = '' }
+    if (t && t !== 'null' && t !== 'undefined' && t.length > 0) return t
+    try {
+      var d = p.getDisplayName()
+      if (d != null) {
+        var d2 = d.getString()
+        if (d2) return String(d2)
+      }
+    } catch (e2) { }
+    return nome(p)
+  }
+
+  // ------------------------------------------------------- 1. passos atras ---
+  function passoAtras(l, p) {
+    var dx = 0, dz = 1, look = null
+    try { look = p.getLookAngle() } catch (e) { look = null }
+    if (look) { dx = look.x; dz = look.z }
+    var tam = Math.sqrt(dx * dx + dz * dz)
+    if (!tam) { dx = 0; dz = 1; tam = 1 }
+    dx = dx / tam
+    dz = dz / tam
+    var px = p.x, py = p.y, pz = p.z
+    var i, d
+    for (i = 0; i < 4; i++) {
+      d = 6.5 - i * 1.4
+      later(i * 7, (function (dd) {
+        return function () {
+          snd(l, px - dx * dd, py, pz - dz * dd, 'minecraft:block.gravel.step', 0.55, 0.85 + dd * 0.01)
+        }
+      })(d))
+    }
+    H.stats.foot++
+  }
+
+  // -------------------------------------------------- 2. tocha que apaga -----
+  function agendarApagarTocha(l, x, y, z, quem) {
+    var espera = 80 + Math.floor(Math.random() * 220)
+    later(espera, function () {
+      if (!solido(l, x, y, z)) return
+      var st = bst(l, x, y, z)
+      var id = ''
+      try { id = String(st.getBlock().builtInRegistryHolder().key().location()) } catch (e) { id = '' }
+      if (id.indexOf('torch') < 0 && id.indexOf('lantern') < 0 && id.indexOf('campfire') < 0) return
+      var a = airState()
+      if (!a) return
+      try { l.setBlock(new BP(x, y, z), a, 3) } catch (e) { return }
+      snd(l, x, y, z, 'minecraft:block.fire.extinguish', 0.9, 1.0)
+      snd(l, x, y, z, 'minecraft:entity.blaze.burn', 0.35, 0.6)
+      cmd(srv(l), 'execute in ' + DMZ_DIM + ' run summon minecraft:item ' + (x + 0.5) + ' ' + y + ' ' + (z + 0.5) +
+        ' {Item:{id:"' + id + '",count:1},PickupDelay:10s}')
+      H.stats.torch++
+    })
+  }
+
+  // ---------------------------------------------------- 3. andar 4 reage -----
+  function andar4Reage(l, p, f) {
+    var x = p.x, y = p.y, z = p.z
+    snd(l, x, y, z, 'minecraft:block.sculk_shrieker.shriek', 1.0, 0.85)
+    snd(l, x + 2, y, z, 'minecraft:block.sculk_sensor.clicking', 0.7, 1.1)
+    snd(l, x - 2, y, z, 'minecraft:block.sculk_sensor.clicking', 0.7, 0.9)
+    cmd(srv(l), 'effect give ' + nome(p) + ' minecraft:darkness 5 0 true')
+    var i, dx, dz
+    for (i = 0; i < 10; i++) {
+      dx = x + (Math.random() * 10 - 5)
+      dz = z + (Math.random() * 10 - 5)
+      try { l.sendParticles('minecraft:sculk_soul', dx, y + Math.random() * 2, dz, 1, 0, 0, 0, 0.01) } catch (e) { }
+    }
+    H.stats.react4++
+  }
+
+  // ------------------------------------------------- 4. parede que desaba ----
+  function desabar(l, p, f) {
+    var base = blocoDeFundo(f)
+    var look = null
+    try { look = p.getLookAngle() } catch (e) { look = null }
+    var dx = 0, dz = 1
+    if (look) {
+      if (Math.abs(look.x) > Math.abs(look.z)) { dx = look.x > 0 ? 1 : -1; dz = 0 }
+      else { dz = look.z > 0 ? 1 : -1; dx = 0 }
+    }
+    var px = Math.floor(p.x), pz = Math.floor(p.z)
+    var px2 = p.y
+    var k, wx = 0, wz = 0, achou = false
+    for (k = 1; k <= 8; k++) {
+      wx = px + dx * k
+      wz = pz + dz * k
+      if (solido(l, wx, Math.floor(px2), wz)) { achou = true; break }
+    }
+    if (!achou) return false
+    // painel de 3 de largura x 3 de altura, perpendicular ao olhar
+    var lx = dz !== 0 ? 1 : 0        // eixo da largura
+    var lz = dz !== 0 ? 0 : 1
+    var yb = f * CFG.fpitch + 2
+    var alt = 3
+    var cam = []
+    var a, b, ly
+    for (a = -1; a <= 1; a++) {
+      for (ly = 0; ly < alt; ly++) {
+        cam.push([wx + lx * a, yb + ly, wz + lz * a])
+      }
+    }
+    // remove de cima para baixo
+    var passo = 0
+    var i
+    for (i = 0; i < cam.length; i++) {
+      (function (c) {
+        var atraso = Math.floor(i / 3) * 2
+        later(atraso, function () {
+          var a2 = airState()
+          if (!a2) return
+          try { l.setBlock(new BP(c[0], c[1], c[2]), a2, 3) } catch (e) { }
+          snd(l, c[0], c[1], c[2], 'minecraft:block.gravel.break', 0.8, 0.8 + Math.random() * 0.3)
+        })
+      })(cam[i])
+    }
+    // destroco: 3 blocos caindo (leves, sem item e sem dano)
+    later(8, function () {
+      var s = srv(l)
+      if (!s) return
+      var j
+      for (j = 0; j < 3; j++) {
+        cmd(s, 'execute in ' + DMZ_DIM + ' run summon minecraft:falling_block ' +
+          (wx + 0.5 + (Math.random() - 0.5) * 1.6) + ' ' + (yb + 3 + j * 0.5) + ' ' +
+          (wz + 0.5 + (Math.random() - 0.5) * 1.6) +
+          ' {BlockState:{Name:"' + base + '"},Time:1,DropItem:0b,HurtEntities:0b}')
+      }
+      later(40, function () {
+        var s2 = srv(l)
+        if (s2) cmd(s2, 'execute in ' + DMZ_DIM + ' run kill @e[type=minecraft:falling_block,x=' + wx + ',y=' + yb + ',z=' + wz + ',distance=..8]')
+      })
+    })
+    // reconstroi depois de 15 s
+    later(300, function () {
+      var st = null
+      try { st = A.stateOfSpec('minecraft:' + base.split(':')[1]) } catch (e) { st = null }
+      if (!st) return
+      var q
+      for (q = 0; q < cam.length; q++) {
+        try { l.setBlock(new BP(cam[q][0], cam[q][1], cam[q][2]), st, 3) } catch (e) { }
+      }
+      snd(l, wx, yb, wz, 'minecraft:block.stone.place', 0.7, 0.6)
+    })
+    H.stats.collapse++
+    return true
+  }
+
+  // ------------------------------------- 5. dois jogadores: sobe a parede ----
+  function selarEntre(l, a, b, f) {
+    var mx = Math.floor((a.x + b.x) / 2)
+    var mz = Math.floor((a.z + b.z) / 2)
+    var corteEmX = Math.abs(b.x - a.x) > Math.abs(b.z - a.z)
+    var yb = f * CFG.fpitch + 2
+    var st = null
+    try { st = A.stateOfSpec(blocoDeFundo(f)) } catch (e) { st = null }
+    if (!st) return false
+    var cam = []
+    var a2, ly, x, z
+    for (a2 = -3; a2 <= 3; a2++) {
+      for (ly = 0; ly < 3; ly++) {
+        x = corteEmX ? mx : mx + a2
+        z = corteEmX ? mz + a2 : mz
+        if (solido(l, x, yb + ly, z)) continue
+        cam.push([x, yb + ly, z])
+      }
+    }
+    if (!cam.length) return false
+    var i
+    for (i = 0; i < cam.length; i++) {
+      (function (c) {
+        later(2 + Math.floor(i / 7) * 2, function () {
+          try { l.setBlock(new BP(c[0], c[1], c[2]), st, 3) } catch (e) { }
+          snd(l, c[0], c[1], c[2], 'minecraft:block.stone.place', 0.9, 0.55)
+        })
+      })(cam[i])
+    }
+    snd(l, mx, yb + 2, mz, 'minecraft:block.deepslate.place', 1.0, 0.4)
+    H.stats.seal++
+    return true
+  }
+
+  function tentaSelar(l, f) {
+    var s = srv(l)
+    if (!s) return false
+    var ps = players(s)
+    var i, j, a, b, d
+    for (i = 0; i < ps.length; i++) {
+      for (j = i + 1; j < ps.length; j++) {
+        a = ps[i]; b = ps[j]
+        if (!isDream(a.level) || !isDream(b.level)) continue
+        d = a.distanceToSqr(b)
+        if (d > 196 || d < 9) continue                     // entre 3 e 14 blocos
+        if (!cdOk('seal_' + nome(a) + nome(b), 600)) continue
+        if (Math.random() > 0.8) continue                   // 20% por tentativa
+        if (selarEntre(l, a, b, f)) return true
+      }
+    }
+    return false
+  }
+
+  // ------------------------------------------- 6. quadros que mudam (museu) --
+  var PINTA = [
+    'minecraft:aztec', 'minecraft:aztec2', 'minecraft:bomb', 'minecraft:plant',
+    'minecraft:wasteland', 'minecraft:wanderer', 'minecraft:kebab',
+    'darkpaintings:acorn', 'darkpaintings:shroom', 'darkpaintings:pumkin',
+    'darkpaintings:scarlet_moon', 'darkpaintings:seavibe', 'darkpaintings:hoot',
+    'darkpaintings:mr_moon', 'darkpaintings:silent_watcher', 'darkpaintings:the_tower'
+  ]
+
+  function repintarMuseu(l, r, f) {
+    var s = srv(l)
+    if (!s) return 0
+    var y0 = f * CFG.fpitch + 1
+    var x1 = r.ox, z1 = r.oz, x2 = r.ox + r.w, z2 = r.oz + r.l
+    cmd(s, 'execute in ' + DMZ_DIM + ' run kill @e[type=minecraft:painting,x=' + x1 + ',y=' + y0 + ',z=' + z1 +
+      ',dx=' + (x2 - x1) + ',dy=6,dz=' + (z2 - z1) + ']')
+    var semente = Math.floor(Math.random() * 100000)
+    var n = 0, k, t, dy, x, z, wx, wz, face, v
+    for (k = 0; k < 4; k++) {
+      for (t = 3; t <= 20; t += 3) {
+        for (dy = 2; dy <= 3; dy++) {
+          if (k === 0) { x = r.ox + 1; z = r.oz + t; face = 3; wx = x - 1; wz = z }
+          else if (k === 1) { x = r.ox + 22; z = r.oz + t; face = 1; wx = x + 1; wz = z }
+          else if (k === 2) { x = r.ox + t; z = r.oz + 1; face = 0; wx = x; wz = z - 1 }
+          else { x = r.ox + t; z = r.oz + 22; face = 2; wx = x; wz = z + 1 }
+          if (!ar(l, x, y0 + dy, z)) continue
+          if (ar(l, wx, y0 + dy, wz)) continue
+          v = PINTA[A.hash3(x, dy + semente, z, 0x9A17) % PINTA.length]
+          try {
+            s.runCommandSilent('execute in ' + DMZ_DIM + ' run summon minecraft:painting ' +
+              (x + 0.5) + ' ' + (y0 + dy) + ' ' + (z + 0.5) + ' {variant:"' + v + '",facing:' + face + 'b}')
+            n++
+          } catch (e) { }
+        }
+      }
+    }
+    H.stats.repaint++
+    return n
+  }
+
+  // -------------------------------------------- 7. dormir -> teleporte 500 ---
+  function acharPonto(l, x0, z0, f) {
+    var y0 = f * CFG.fpitch + 2
+    var i, ang, raio, x, z
+    for (i = 0; i < 70; i++) {
+      ang = Math.random() * Math.PI * 2
+      raio = 6 + Math.random() * 46
+      x = Math.round(x0 + Math.cos(ang) * raio)
+      z = Math.round(z0 + Math.sin(ang) * raio)
+      if (!ar(l, x, y0, z)) continue
+      if (!ar(l, x, y0 + 1, z)) continue
+      if (ar(l, x, y0 - 1, z)) continue
+      return { x: x, y: y0, z: z }
+    }
+    return null
+  }
+
+  function dormirTeleporte(l, p) {
+    var f = fOf(p.y)
+    var ang = Math.random() * Math.PI * 2
+    var dist = 470 + Math.random() * 60
+    var tx = Math.round(p.x + Math.cos(ang) * dist)
+    var tz = Math.round(p.z + Math.sin(ang) * dist)
+    var alvo = acharPonto(l, tx, tz, f)
+    if (!alvo) alvo = acharPonto(l, tx, tz, f)
+    if (!alvo) return false
+    try { p.teleportTo(alvo.x + 0.5, alvo.y, alvo.z + 0.5) } catch (e) { return false }
+    snd(l, alvo.x, alvo.y, alvo.z, 'horror_element_mod:heart_beating', 0.8, 1.0)
+    cmd(srv(l), 'effect give ' + nome(p) + ' minecraft:nausea 6 0 true')
+    H.stats.sleep++
+    return true
+  }
+
+  // ------------------------------------------ 7a. lampada que estoura --------
+  function lampadaEstoura(l, p, f) {
+    var y = f * CFG.fpitch + 2 + 19            // teto do andar
+    var px = Math.floor(p.x), pz = Math.floor(p.z)
+    var achados = []
+    var i, j, x, z, st, id
+    for (i = -8; i <= 8; i++) {
+      for (j = -8; j <= 8; j++) {
+        x = px + i
+        z = pz + j
+        st = bst(l, x, y, z)
+        if (!st) continue
+        try { id = String(st.getBlock().builtInRegistryHolder().key().location()) } catch (e) { continue }
+        if (id === 'dreammaze:lamp_on') achados.push([x, y, z])
+      }
+    }
+    if (!achados.length) return false
+    var alvo = achados[Math.floor(Math.random() * achados.length)]
+    var off = null
+    try { off = A.stateOfSpec('dreammaze:lamp_off') } catch (e) { off = null }
+    if (!off) return false
+    try { l.setBlock(new BP(alvo[0], alvo[1], alvo[2]), off, 3) } catch (e) { return false }
+    snd(l, alvo[0], alvo[1], alvo[2], 'minecraft:block.glass.break', 1.0, 0.85)
+    snd(l, alvo[0], alvo[1], alvo[2], 'minecraft:entity.firework_rocket.blast', 0.45, 2.0)
+    var q, dx, dz
+    for (q = 0; q < 14; q++) {
+      dx = alvo[0] + (Math.random() - 0.5) * 3
+      dz = alvo[2] + (Math.random() - 0.5) * 3
+      try { l.sendParticles('minecraft:white_ash', dx, alvo[1] - 0.2, dz, 1, 0.1, 0, 0.1, 0.02) } catch (e2) { }
+      try { l.sendParticles('minecraft:smoke', dx, alvo[1] - 0.1, dz, 1, 0.05, 0, 0.05, 0.01) } catch (e3) { }
+    }
+    // metade das vezes a lampada volta depois de 20 s
+    if (Math.random() < 0.5) {
+      var on = null
+      try { on = A.stateOfSpec('dreammaze:lamp_on') } catch (e4) { on = null }
+      if (on) {
+        later(400, function () {
+          try { l.setBlock(new BP(alvo[0], alvo[1], alvo[2]), on, 3) } catch (e5) { }
+        })
+      }
+    }
+    H.stats.lampada++
+    return true
+  }
+
+  // ------------------------------------------- 7b. "voce ja esteve aqui" ----
+  var VISITA_CHANCE = 1        // % por chunk ja visitado
+
+  function horaTexto(l) {
+    var t = 0
+    try { t = l.getDayTime() } catch (e) { t = 0 }
+    var dia = Math.floor(t / 24000)
+    var h = Math.floor(((t % 24000) / 1000 + 6) % 24)
+    var mm = Math.floor(((t % 1000) / 1000) * 60)
+    return 'd' + dia + ' ' + h + ':' + (mm < 10 ? '0' + mm : '' + mm)
+  }
+
+  function corta(txt, n) {
+    var t = String(txt)
+    return t.length > n ? t.substring(0, n) : t
+  }
+
+  function placa(l, p) {
+    var s = srv(l)
+    if (!s) return false
+    var x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z)
+    var dx = 0, dz = 0, look = null
+    try { look = p.getLookAngle() } catch (e) { look = null }
+    if (look) {
+      if (Math.abs(look.x) > Math.abs(look.z)) dx = look.x > 0 ? 1 : -1
+      else dz = look.z > 0 ? 1 : -1
+    }
+    var px = x + dx, pz = z + dz
+    if (!ar(l, px, y, pz) || !solido(l, px, y - 1, pz)) { px = x; pz = z }
+    if (!ar(l, px, y, pz) || !solido(l, px, y - 1, pz)) return false
+    cmd(s, 'execute in ' + DMZ_DIM + ' run setblock ' + px + ' ' + y + ' ' + pz + ' minecraft:oak_sign')
+    var q1 = "'" + '{"text":"Voce ja esteve"}' + "'"
+    var q2 = "'" + '{"text":"aqui."}' + "'"
+    var q3 = "'" + '{"text":"' + corta(nomeFake(p), 15) + '"}' + "'"
+    var q4 = "'" + '{"text":"' + horaTexto(l) + '"}' + "'"
+    cmd(s, 'execute in ' + DMZ_DIM + ' run data merge block ' + px + ' ' + y + ' ' + pz +
+      ' {front_text:{messages:[' + q1 + ',' + q2 + ',' + q3 + ',' + q4 + ']}}')
+    H.stats.placa++
+    return true
+  }
+
+  function visitaChunk(l, p) {
+    var nm = nome(p)
+    var cx = Math.floor(p.x) >> 4
+    var cz = Math.floor(p.z) >> 4
+    var k = cx + ',' + cz
+    var ant = H.chunk[nm]
+    if (ant === k) return
+    H.chunk[nm] = k
+    var n = H.visitas[k] || 0
+    H.visitas[k] = n + 1
+    if (n === 0) return                       // primeira vez: nada
+    if (Math.random() * 100 >= VISITA_CHANCE) return
+    if (!cdOk('placa_' + nm, 1200)) return
+    placa(l, p)
+  }
+
+  // --------------------------------------------- 7c. expedicao falsa --------
+  var NICKS = ['Kali', 'Oribela', 'Carlito', 'Roselynne', 'Desi']
+  var ENTROU = 'ingressou na expedi\u00e7\u00e3o'
+  var SAIU = 'desertou a expedi\u00e7\u00e3o'
+
+  function entradaFalsa(l) {
+    var s = srv(l)
+    if (!s) return false
+    var n = NICKS[Math.floor(Math.random() * NICKS.length)]
+    var acao = Math.random() < 0.5 ? ENTROU : SAIU
+    cmd(s, 'tellraw @a {"text":"[' + n + '] ' + acao + '","color":"yellow"}')
+    H.stats.falsa++
+    return true
+  }
+
+  // ------------------------------------- 7d. separar por andar -------------
+  function separarPorAndar(l, p, f) {
+    var s = srv(l)
+    if (!s) return false
+    if (f + 1 >= CFG.floors) return false
+    var ps = players(s)
+    var i, o, d, alvo = null
+    for (i = 0; i < ps.length; i++) {
+      o = ps[i]
+      if (!o || o === p) continue
+      if (!isDream(o.level)) continue
+      if (fOf(o.y) !== f) continue
+      d = p.distanceToSqr(o)
+      if (d > 196 || d < 4) continue
+      alvo = o
+      break
+    }
+    if (!alvo) return false
+    var x = Math.floor(alvo.x), z = Math.floor(alvo.z)
+    var y = (f + 1) * CFG.fpitch + 2
+    if (!ar(l, x, y, z) || !ar(l, x, y + 1, z) || ar(l, x, y - 1, z)) return false
+    var volta = [alvo.x, alvo.y, alvo.z]
+    try { alvo.teleportTo(x + 0.5, y, z + 0.5) } catch (e) { return false }
+    snd(l, x, y, z, 'minecraft:entity.enderman.teleport', 1.0, 0.6)
+    try { alvo.tell(Text.literal('\u00a78voce nao esta mais com ele.')) } catch (e2) { }
+    later(600, function () {
+      try { alvo.teleportTo(volta[0], volta[1], volta[2]) } catch (e3) { }
+      snd(l, volta[0], volta[1], volta[2], 'minecraft:entity.enderman.teleport', 0.8, 1.2)
+    })
+    H.stats.separar++
+    return true
+  }
+
+  // ------------------------------------------------------- 8. sustos leves ---
+  function susto(nomeEv, l, p, f) {
+    if (nomeEv === 'foot') { passoAtras(l, p); return }
+    if (nomeEv === 'amb') {
+      snd(l, p.x + (Math.random() - 0.5) * 26, p.y, p.z + (Math.random() - 0.5) * 26, 'minecraft:ambient.cave', 0.7, 0.9)
+      return
+    }
+    if (nomeEv === 'kids') {
+      snd(l, p.x + 6, p.y, p.z + 6, 'horror_element_mod:kids_laughing', 0.7, 0.85)
+      H.stats.kids++
+      return
+    }
+    if (nomeEv === 'heart') {
+      snd(l, p.x, p.y, p.z, 'horror_element_mod:heart_beating', 0.55, 1.0)
+      H.stats.coracao++
+      return
+    }
+    if (nomeEv === 'voz') {
+      snd(l, p.x + 3, p.y, p.z - 3, 'discerning_the_eldritch:insanity_voices', 0.6, 0.8)
+      H.stats.voz++
+      return
+    }
+    if (nomeEv === 'janela') {
+      snd(l, p.x - 4, p.y, p.z, 'horror_element_mod:window1', 0.8, 0.9)
+      H.stats.janela++
+      return
+    }
+    if (nomeEv === 'cego') {
+      cmd(srv(l), 'effect give ' + nome(p) + ' minecraft:blindness 1 0 true')
+      snd(l, p.x, p.y, p.z, 'minecraft:entity.vex.charge', 0.7, 0.8)
+      H.stats.cego++
+      return
+    }
+    if (nomeEv === 'escuro') { andar4Reage(l, p, f); return }
+    if (nomeEv === 'gaoler') {
+      var i
+      for (i = 0; i < 4; i++) {
+        later(i * 8, (function (dd) {
+          return function () { snd(l, p.x - dd, p.y, p.z, 'discerning_the_eldritch:entity.gaoler.step', 0.8, 0.9) }
+        })(8 - i * 1.6))
+      }
+      H.stats.gaoler++
+      return
+    }
+    if (nomeEv === 'repaint') {
+      var rooms = null
+      try { rooms = A.roomsNear(Math.floor(p.x), Math.floor(p.z), f) } catch (e) { rooms = null }
+      if (!rooms) return
+      var i2, r
+      for (i2 = 0; i2 < rooms.length; i2++) {
+        r = rooms[i2]
+        if (!r || r.id !== 'museu') continue
+        if (!A.inRoom(rooms, Math.floor(p.x), Math.floor(p.z))) continue
+        if (!cdOk('repaint_' + nome(p), 400)) return
+        var q = repintarMuseu(l, r, f)
+        if (q > 0) snd(l, p.x, p.y, p.z, 'minecraft:block.wood.break', 0.4, 0.6)
+        return
+      }
+      return
+    }
+    if (nomeEv === 'desaba') { if (desabar(l, p, f)) snd(l, p.x, p.y, p.z, 'minecraft:entity.generic.explode', 0.5, 0.5); return }
+    if (nomeEv === 'selar') { tentaSelar(l, f); return }
+    if (nomeEv === 'lampada') { lampadaEstoura(l, p, f); return }
+    if (nomeEv === 'placa') { placa(l, p); return }
+    if (nomeEv === 'falsa') { entradaFalsa(l); return }
+    if (nomeEv === 'separar') { separarPorAndar(l, p, f); return }
+    if (nomeEv === 'refaz') {
+      if (!cdOk('refaz_' + nome(p), 900)) return
+      var n = A.remodelAt(p, 4)
+      H.stats.refaz++
+      if (n > 0) {
+        snd(l, p.x, p.y, p.z, 'minecraft:block.deepslate.break', 1.0, 0.5)
+        try { p.tell(Text.literal('§8o labirinto esta se refazendo.')) } catch (e) { }
+      }
+      return
+    }
+  }
+
+  // ------------------------------------------------------------ diretor ----
+  // ---- setores por distancia da entrada (base da expedicao) --------------
+  var BASE_X = 215.5
+  var BASE_Z = 215.5
+
+  function setorDe(p) {
+    var dx = p.x - BASE_X
+    var dz = p.z - BASE_Z
+    var d = Math.sqrt(dx * dx + dz * dz)
+    if (d < 128) return 0        // acampamento: quase nada acontece
+    if (d < 512) return 1        // normal
+    if (d < 1500) return 2       // hostil
+    return 3                     // fundo: tensao maxima
+  }
+
+  function poolDe(f, setor) {
+    var pool = ['foot', 'foot', 'amb', 'amb', 'falsa']
+    if (f === 0) { pool.push('kids', 'foot', 'separar'); }
+    if (f === 1) { pool.push('heart', 'repaint', 'repaint', 'kids', 'amb'); }
+    if (f === 2) { pool.push('janela', 'cego', 'repaint', 'heart', 'separar'); }
+    if (f === 3) { pool.push('escuro', 'voz', 'gaoler', 'escuro', 'cego'); }
+    if (f === 4) { pool.push('refaz'); }
+    if (f === 4) { pool.push('voz', 'amb', 'foot', 'janela'); }
+    if (f === 5) { pool.push('desaba', 'desaba', 'foot', 'heart', 'refaz'); }
+    if (f >= 6) { pool.push('desaba', 'escuro', 'voz', 'heart', 'refaz'); }
+    if (f === CFG.lampFloor) { pool.push('lampada', 'lampada'); }
+    // setores: perto da entrada o susto e raro e leve; longe, pesado
+    if (setor === 0) {
+      pool = ['foot', 'amb', 'amb', 'heart', 'foot']
+    } else if (setor === 1) {
+      pool.push('heart')
+    } else if (setor === 2) {
+      pool.push('desaba', 'voz', 'escuro', 'heart')
+    } else {
+      pool.push('desaba', 'desaba', 'escuro', 'voz', 'gaoler', 'refaz')
+    }
+    return pool
+  }
+
+  function diretor(server) {
+    if (!H.on) return
+    if (H.t % 20 !== 0) return
+    if (!server) return
+    var ps = players(server)
+    var i, p, l, nm, f
+    for (i = 0; i < ps.length; i++) {
+      p = ps[i]
+      if (!p) continue
+      try { l = p.level } catch (e) { continue }
+      if (!isDream(l)) continue
+      nm = nome(p)
+      // dormir -> acordar longe
+      var dormindo = false
+      try { dormindo = p.isSleeping() } catch (e) { dormindo = false }
+      if (H.dormindo[nm] === true && dormindo !== true) {
+        if (dormirTeleporte(l, p)) {
+          try { p.tell(Text.literal('§8Voce nao sabe onde esta.')) } catch (e) { }
+        }
+      }
+      H.dormindo[nm] = dormindo
+
+      f = fOf(p.y)
+      try { visitaChunk(l, p) } catch (e) { console.error('[Horror] placa: ' + e) }
+      var prox = H.proximo[nm] || 0
+      if (H.t < prox) continue
+      var base = 500 + Math.floor(Math.random() * 700)   // 25-60 s
+      var setorAgora = H.setor[nm] || 0
+      if (setorAgora === 0) base = Math.floor(base * 1.7)
+      if (setorAgora === 2) base = Math.floor(base * 0.75)
+      if (setorAgora === 3) base = Math.floor(base * 0.55)
+      H.proximo[nm] = H.t + base
+      var setor = setorDe(p)
+      H.setor[nm] = setor
+      var pool = poolDe(f, setor)
+      var ev = pool[Math.floor(Math.random() * pool.length)]
+      try { susto(ev, l, p, f) } catch (e) { console.error('[Horror] ' + ev + ': ' + e) }
+    }
+    // parede entre dois jogadores: chance pequena, checagem propria
+    if (H.t % 60 === 0 && Math.random() < 0.35) {
+      var i3
+      for (i3 = 0; i3 < ps.length; i3++) {
+        if (!ps[i3] || !isDream(ps[i3].level)) continue
+        tentaSelar(ps[i3].level, fOf(ps[i3].y))
+      }
+    }
+  }
+
+  function rodaJobs() {
+    if (!H.jobs.length) return
+    var keep = []
+    var i, j
+    for (i = 0; i < H.jobs.length; i++) {
+      j = H.jobs[i]
+      if (H.t >= j.at) {
+        try { j.fn() } catch (e) { console.error('[Horror] job: ' + e) }
+      } else keep.push(j)
+    }
+    H.jobs = keep
+  }
+
+  // ----------------------------------------------------------- comandos -----
+  function msg(ctx, s) {
+    try {
+      var p = ctx.source.player
+      if (p) p.tell(Text.literal(s))
+      else ctx.source.sendSuccess(function () { return Text.literal(s) }, false)
+    } catch (e) { }
+  }
+
+  function statusCmd(ctx) {
+    var s = H.stats
+    msg(ctx, '§5Horror §7| §f' + (H.on ? 'ligado' : 'desligado') + ' §7| t=' + H.t + ' jobs=' + H.jobs.length)
+    msg(ctx, '§7passos §f' + s.foot + ' §7tocha §f' + s.torch + ' §7desaba §f' + s.collapse +
+      ' §7selar §f' + s.seal + ' §7sono §f' + s.sleep + ' §7quadros §f' + s.repaint +
+      ' §7andar4 §f' + s.react4)
+    msg(ctx, '§7lampadas §f' + s.lampada + ' §7setor §f' + JSON.stringify(H.setor))
+    msg(ctx, '§7placas §f' + s.placa + ' §7expedicao falsa §f' + s.falsa + ' §7separar §f' + s.separar + ' §7refaz §f' + s.refaz)
+    return 1
+  }
+
+  function testCmd(ctx, ev) {
+    var p = null
+    try { p = ctx.source.player } catch (e) { p = null }
+    if (!p) { msg(ctx, '§cUse em jogo'); return 0 }
+    var l = p.level
+    if (!isDream(l)) { msg(ctx, '§cVoce nao esta no DreamMaze'); return 0 }
+    var f = fOf(p.y)
+    if (ev === 'selar') {
+      if (!tentaSelar(l, f)) { msg(ctx, '§7Sem par de jogadores perto (ou sem sorte)'); return 1 }
+      msg(ctx, '§5Parede subiu entre os dois'); return 1
+    }
+    susto(ev, l, p, f)
+    msg(ctx, '§5Evento: §f' + ev)
+    return 1
+  }
+
+  ServerEvents.commandRegistry(function (event) {
+    var C = event.commands
+    event.register(
+      C.literal('horror')
+        .requires(function (src) { return src.hasPermission(2) })
+        .executes(function (ctx) { return statusCmd(ctx) })
+        .then(C.literal('on').executes(function (ctx) { H.on = true; msg(ctx, '§5Terror: LIGADO'); return 1 }))
+        .then(C.literal('off').executes(function (ctx) { H.on = false; msg(ctx, '§5Terror: DESLIGADO'); return 1 }))
+        .then(C.literal('status').executes(function (ctx) { return statusCmd(ctx) }))
+        .then(C.literal('test')
+          .then(C.literal('foot').executes(function (ctx) { return testCmd(ctx, 'foot') }))
+          .then(C.literal('kids').executes(function (ctx) { return testCmd(ctx, 'kids') }))
+          .then(C.literal('heart').executes(function (ctx) { return testCmd(ctx, 'heart') }))
+          .then(C.literal('voz').executes(function (ctx) { return testCmd(ctx, 'voz') }))
+          .then(C.literal('janela').executes(function (ctx) { return testCmd(ctx, 'janela') }))
+          .then(C.literal('cego').executes(function (ctx) { return testCmd(ctx, 'cego') }))
+          .then(C.literal('gaoler').executes(function (ctx) { return testCmd(ctx, 'gaoler') }))
+          .then(C.literal('escuro').executes(function (ctx) { return testCmd(ctx, 'escuro') }))
+          .then(C.literal('desaba').executes(function (ctx) { return testCmd(ctx, 'desaba') }))
+          .then(C.literal('repaint').executes(function (ctx) { return testCmd(ctx, 'repaint') }))
+          .then(C.literal('selar').executes(function (ctx) { return testCmd(ctx, 'selar') }))
+          .then(C.literal('lampada').executes(function (ctx) { return testCmd(ctx, 'lampada') }))
+          .then(C.literal('placa').executes(function (ctx) { return testCmd(ctx, 'placa') }))
+          .then(C.literal('falsa').executes(function (ctx) { return testCmd(ctx, 'falsa') }))
+          .then(C.literal('separar').executes(function (ctx) { return testCmd(ctx, 'separar') }))
+              .then(C.literal('refaz').executes(function (ctx) { return testCmd(ctx, 'refaz') }))
+          .then(C.literal('sono').executes(function (ctx) { return testCmd(ctx, 'sono') })))
+    )
+  })
+
+  // ------------------------------------------------------------- eventos ----
+  var PlaceEvent = Java.loadClass('net.neoforged.neoforge.event.level.BlockEvent$EntityPlaceEvent')
+  NativeEvents.onEvent(PlaceEvent, function (event) {
+    try {
+      var l = event.getLevel()
+      if (!isDream(l)) return
+      var st = event.getPlacedBlock()
+      var id = ''
+      try { id = String(st.getBlock().builtInRegistryHolder().key().location()) } catch (e) { return }
+      if (id.indexOf('torch') < 0 && id.indexOf('lantern') < 0) return
+      if (Math.random() > 0.55) return
+      var pos = event.getPos()
+      agendarApagarTocha(l, pos.getX(), pos.getY(), pos.getZ(), null)
+    } catch (e) { }
+  })
+
+  ServerEvents.tick(function (event) {
+    H.t++
+    try { rodaJobs() } catch (e) { console.error('[Horror] jobs: ' + e) }
+    try { diretor(event.server) } catch (e) { console.error('[Horror] diretor: ' + e) }
+  })
+
+  H.test = susto          // usado pelos testes automatizados
+
+  console.info('[Horror] carregado — /horror on|off|status|test <evento>')
+
+})()

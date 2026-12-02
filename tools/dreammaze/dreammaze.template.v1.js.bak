@@ -1,0 +1,854 @@
+// ============================================================================
+//  DreamMaze  —  dimensao-labirinto infinita gerada a partir de
+//  C:/Users/lucas/Desktop/LaburintoMerlin.schem
+//  Padrao: 400x400 blocos (25x25 chunks) perfeitamente emendado, 10 andares.
+//  Dados do labirinto gerados por _tools/dreammaze/build_data.py
+//  Nao usar const/let (o reload reavalia o script no mesmo contexto Rhino).
+// ============================================================================
+(function () {
+
+  // ---------------------------------------------------------------- dados ---
+  // 4 rotacoes do mesmo labirinto; 400 chars hex, um por celula (grade 20x20),
+  // indice = j*20 + i, bits: 1 = parede oeste aberta, 2 = parede norte aberta
+  var TABLES = __MAZE_TABLES__
+
+  var SHAFTS = __MAZE_SHAFTS__   // colunas [x,z] de escada, dentro de celulas
+
+  // --------------------------------------------------------------- config ---
+  var DIM_ID = 'dreammaze:dreammaze'
+  var FLOORS = 10            // andares
+  var PLATE = 2              // espessura da laje (stone_bricks + moss_block)
+  var WALLH = 20             // altura da parede acima do piso (medida no .schem)
+  var PITCH = PLATE + WALLH  // 22 = passo vertical de um andar
+  var HEIGHT = 224           // altura total da dimensao (14 secoes)
+  var TILE = 400             // periodo do padrao no mundo (25 chunks exatos)
+  var UNIT = 10              // grade: parede de 10 blocos / corredor de 10
+  var CELLS = 20             // celulas por eixo
+  var TILE_CHUNKS = 25       // TILE / 16
+
+  var HOLLOW = false         // paredes MACICAS (true = casca oca, ~5x mais leve)
+  var SHIFT_PERIOD = 1200    // ticks entre tentativas de mexer paredes (60 s)
+  var SHIFT_COOLDOWN = 900   // ticks minimos por jogador (45 s)
+  var SHIFT_MAX_DIST = 3     // raio em celulas ao redor do jogador
+  var BUILD_BUDGET_MS = 10   // orcamento por tick para construir chunks na fila
+  var BUILD_MAX_PER_TICK = 6 // teto de chunks por tick (seguranca)
+
+  // ------------------------------------------------------------- wrappers ---
+  var BP = Java.loadClass('net.minecraft.core.BlockPos')
+  var RL = Java.loadClass('net.minecraft.resources.ResourceLocation')
+  var REG = Java.loadClass('net.minecraft.core.registries.BuiltInRegistries')
+
+  function stateOf(id) {
+    try {
+      var b = REG.BLOCK.get(RL.parse(id))
+      return b == null ? null : b.defaultBlockState()
+    } catch (e) {
+      console.error('[DreamMaze] blockstate falhou para ' + id + ': ' + e)
+      return null
+    }
+  }
+
+  var AIR = stateOf('minecraft:air')
+  var BRICKS = [
+    stateOf('minecraft:stone_bricks'),
+    stateOf('minecraft:cracked_stone_bricks'),
+    stateOf('minecraft:mossy_stone_bricks')
+  ]
+  var LADDER = stateOf('minecraft:ladder')
+
+  // ------------------------------------------------------- utilidades num ---
+  function mod(a, n) { return ((a % n) + n) % n }
+  function hexVal(c) { return c >= 97 ? c - 87 : c - 48 }
+
+  // ----------------------------------------------------- tabelas / bits -----
+  function decodeTable(s) {
+    var a = new Array(CELLS * CELLS)
+    for (var i = 0; i < CELLS * CELLS; i++) a[i] = hexVal(s.charCodeAt(i))
+    return a
+  }
+
+  var BASE = []
+  for (var t = 0; t < 4; t++) BASE.push(decodeTable(TABLES[t]))
+
+  // true se a coluna (u,v) da grade 40x40 unidades e parede
+  function wallAtU(u, v, bits) {
+    var ue = (u & 1) === 0
+    var ve = (v & 1) === 0
+    if (ue && ve) return true
+    if (ue) return (bits[(v >> 1) * CELLS + (u >> 1)] & 1) === 0
+    if (ve) return (bits[(v >> 1) * CELLS + (u >> 1)] & 2) === 0
+    return false
+  }
+
+  function isWallBlock(x, z, bits) {
+    var u = (mod(x, TILE) / UNIT) | 0
+    var v = (mod(z, TILE) / UNIT) | 0
+    return wallAtU(u, v, bits)
+  }
+
+  // -------------------------------------------------------- overlay de mods -
+  // chave "tx,tz,andar,EIXO,i,j" -> 1 aberta / 0 fechada
+  var DMZ = null
+  try { DMZ = global.dreammaze } catch (e) { DMZ = null }
+  if (!DMZ) {
+    console.error('[DreamMaze] global.dreammaze ausente: startup_scripts/dreammaze_boot.js nao rodou')
+    return
+  }
+  DMZ.mods = DMZ.mods || {}
+  DMZ.eff = DMZ.eff || {}
+  DMZ.effCount = DMZ.effCount | 0
+  DMZ.session = DMZ.session || {}
+  DMZ.built = DMZ.built || {}
+  DMZ.ver = DMZ.ver || {}
+  DMZ.stats = DMZ.stats || { ev: 0, enq: 0, built: 0, miss: 0, skip: 0, err: 0 }
+  DMZ.built2 = DMZ.built2 || {}
+  DMZ.queue = DMZ.queue || {}      // casca: prioridade (aparece na hora)
+  DMZ.queue2 = DMZ.queue2 || {}    // interior das paredes: sobra de tempo
+  DMZ.queueN = DMZ.queueN | 0
+  DMZ.queue2N = DMZ.queue2N | 0
+  DMZ.built2 = DMZ.built2 || {}
+  DMZ.noFly = DMZ.noFly || {}
+  DMZ.breakMsg = DMZ.breakMsg || {}
+  DMZ.builtCount = DMZ.builtCount | 0
+  if (DMZ.wallsEnabled === undefined) DMZ.wallsEnabled = true
+
+  function modKey(tx, tz, f, axis, i, j) {
+    return tx + ',' + tz + ',' + f + ',' + axis + ',' + i + ',' + j
+  }
+
+  function effBits(tx, tz, f) {
+    var key = tx + '|' + tz + '|' + f
+    var hit = DMZ.eff[key]
+    if (hit) return hit
+    var out = BASE[f % 4].slice(0)
+    var pre = tx + ',' + tz + ',' + f + ','
+    var n = 0
+    for (var k in DMZ.mods) {
+      if (k.lastIndexOf(pre, 0) === 0) {
+        var p = k.split(',')
+        var idx = (+p[5]) * CELLS + (+p[4])
+        var bit = p[3] === 'W' ? 1 : 2
+        if (DMZ.mods[k]) out[idx] = out[idx] | bit
+        else out[idx] = out[idx] & ~bit
+        n++
+      }
+    }
+    if (n > 0 && DMZ.effCount > 256) { DMZ.eff = {}; DMZ.effCount = 0 }
+    DMZ.eff[key] = out
+    DMZ.effCount++
+    return out
+  }
+
+  // conectividade do tile inteiro (400 celulas, com wrap). Invariante usado por
+  // TODA alteracao de parede: nunca isolar uma area do labirinto infinito.
+  function tileConnected(bits) {
+    var seen = new Array(CELLS * CELLS)
+    var stack = new Array(CELLS * CELLS)
+    var sp = 0
+    stack[sp++] = 0
+    seen[0] = 1
+    var count = 1
+    while (sp > 0) {
+      var cur = stack[--sp]
+      var i = cur % CELLS
+      var j = (cur / CELLS) | 0
+      var w = j * CELLS + ((i + CELLS - 1) % CELLS)
+      if ((bits[j * CELLS + i] & 1) && !seen[w]) { seen[w] = 1; stack[sp++] = w; count++ }
+      var e = j * CELLS + ((i + 1) % CELLS)
+      if ((bits[e] & 1) && !seen[e]) { seen[e] = 1; stack[sp++] = e; count++ }
+      var n = ((j + CELLS - 1) % CELLS) * CELLS + i
+      if ((bits[j * CELLS + i] & 2) && !seen[n]) { seen[n] = 1; stack[sp++] = n; count++ }
+      var s = ((j + 1) % CELLS) * CELLS + i
+      if ((bits[s] & 2) && !seen[s]) { seen[s] = 1; stack[sp++] = s; count++ }
+    }
+    return count === CELLS * CELLS
+  }
+
+  // --------------------------------------------------------------- escrita --
+  function brickFor(x, y, z) {
+    var h = (x * 31 + z * 17 + y * 7) & 1023
+    if (h < 340) return BRICKS[0]
+    if (h < 680) return BRICKS[1]
+    return BRICKS[2]
+  }
+
+  function exposedAt(x, z, bits) {
+    if (!isWallBlock(x, z, bits)) return false
+    return !isWallBlock(x + 1, z, bits) || !isWallBlock(x - 1, z, bits) ||
+      !isWallBlock(x, z + 1, bits) || !isWallBlock(x, z - 1, bits)
+  }
+
+  // sonda: este chunk ja tem muro construido? (evita reconstruir do disco)
+  function markBuilt(key) {
+    if (DMZ.builtCount > 30000) { DMZ.built = {}; DMZ.builtCount = 0 }
+    DMZ.built[key] = 1
+    DMZ.builtCount++
+  }
+
+  function alreadyBuilt(level, cx, cz) {
+    var bx = cx * 16
+    var bz = cz * 16
+    var bits = BASE[0]
+    for (var lz = 0; lz < 16; lz++) {
+      for (var lx = 0; lx < 16; lx++) {
+        var x = bx + lx
+        var z = bz + lz
+        if (!exposedAt(x, z, bits)) continue
+        var st = level.getBlockState(new BP(x, PLATE, z))
+        return st != null && !st.isAir()
+      }
+    }
+    return true
+  }
+
+  // sonda: o interior (invisivel) deste chunk ja foi preenchido?
+  function interiorBuilt(level, cx, cz) {
+    var bx = cx * 16
+    var bz = cz * 16
+    var bits = BASE[0]
+    for (var lz = 0; lz < 16; lz++) {
+      for (var lx = 0; lx < 16; lx++) {
+        var x = bx + lx
+        var z = bz + lz
+        if (!isWallBlock(x, z, bits) || exposedAt(x, z, bits)) continue
+        var st = level.getBlockState(new BP(x, PLATE, z))
+        return st != null && !st.isAir()
+      }
+    }
+    return true
+  }
+
+  var WGRID = new Array(18 * 18)   // Rhino do KubeJS nao tem Uint8Array
+
+  // pass 0 = so a casca visivel (aparece na hora, barato)
+  // pass 1 = so o interior das paredes (invisivel, feito depois com calma)
+  // sem pass  = tudo de uma vez (usado pelas ferramentas de verificacao)
+  function buildChunk(level, cx, cz, pass) {
+    var bx = cx * 16
+    var bz = cz * 16
+    var tx = Math.floor(cx / TILE_CHUNKS)
+    var tz = Math.floor(cz / TILE_CHUNKS)
+
+    var U = new Array(18)
+    var V = new Array(18)
+    for (var a = 0; a < 18; a++) {
+      U[a] = (mod(bx + a - 1, TILE) / UNIT) | 0
+      V[a] = (mod(bz + a - 1, TILE) / UNIT) | 0
+    }
+
+    for (var f = 0; f < FLOORS; f++) {
+      var bits = effBits(tx, tz, f)
+      var y0 = f * PITCH + PLATE
+      var yEnd = y0 + WALLH
+      var g = 0
+      for (var gz = 0; gz < 18; gz++) {
+        for (var gx = 0; gx < 18; gx++) {
+          WGRID[g++] = wallAtU(U[gx], V[gz], bits) ? 1 : 0
+        }
+      }
+      for (var lz = 0; lz < 16; lz++) {
+        var rowBase = (lz + 1) * 18 + 1
+        var zz = bz + lz
+        for (var lx = 0; lx < 16; lx++) {
+          var k = rowBase + lx
+          if (!WGRID[k]) continue
+          var buried = WGRID[k - 1] && WGRID[k + 1] && WGRID[k - 18] && WGRID[k + 18]
+          if (pass === 0 && buried) continue
+          if (pass === 1 && !buried) continue
+          if (HOLLOW && buried) continue
+          var xx = bx + lx
+          for (var y = y0; y < yEnd; y++) {
+            level.setBlock(new BP(xx, y, zz), brickFor(xx, y, zz), 2)
+          }
+        }
+      }
+    }
+    if (pass !== 1) buildShafts(level, cx, cz)
+  }
+
+  // ---------------------------------------------------------------- shafts --
+  function buildShafts(level, cx, cz) {
+    var bx = cx * 16
+    var bz = cz * 16
+    var top = FLOORS * PITCH - 1   // 219 = ultimo bloco do andar 10 (teto = 220,221)
+    for (var s = 0; s < SHAFTS.length; s++) {
+      var sx = SHAFTS[s][0]
+      var sz = SHAFTS[s][1]
+      if (sx < bx || sx > bx + 15 || sz < bz || sz > bz + 15) continue
+      for (var y = 0; y <= top; y++) level.setBlock(new BP(sx, y, sz - 1), BRICKS[0], 2)
+      for (var yy = PLATE; yy <= top; yy++) level.setBlock(new BP(sx, yy, sz), LADDER, 2)
+    }
+  }
+
+  // --------------------------------------------------- evento de paredes ----
+  function edgeOpen(bits, axis, i, j) {
+    return (bits[j * CELLS + i] & (axis === 'W' ? 1 : 2)) !== 0
+  }
+
+  function setEdge(bits, axis, i, j, open) {
+    var idx = j * CELLS + i
+    var bit = axis === 'W' ? 1 : 2
+    bits[idx] = open ? (bits[idx] | bit) : (bits[idx] & ~bit)
+  }
+
+  function carveOrFill(level, tx, tz, f, axis, i, j, solid) {
+    var x0, z0
+    if (axis === 'W') {
+      x0 = tx * TILE + i * 20
+      z0 = tz * TILE + j * 20 + 10
+    } else {
+      x0 = tx * TILE + i * 20 + 10
+      z0 = tz * TILE + j * 20
+    }
+    var y0 = f * PITCH + PLATE
+    var yEnd = y0 + WALLH
+    for (var x = x0; x < x0 + 10; x++) {
+      for (var z = z0; z < z0 + 10; z++) {
+        for (var y = y0; y < yEnd; y++) {
+          level.setBlock(new BP(x, y, z), solid ? brickFor(x, y, z) : AIR, 2)
+        }
+      }
+    }
+  }
+
+  function shiftOneWall(server, level, player) {
+    var px = Math.floor(player.x)
+    var pz = Math.floor(player.z)
+    var pf = Math.floor((player.y - PLATE) / PITCH)
+    if (pf < 0 || pf >= FLOORS) return false
+    var tx = Math.floor(px / TILE)
+    var tz = Math.floor(pz / TILE)
+    var pci = Math.floor(mod(px, TILE) / 20)
+    var pcj = Math.floor(mod(pz, TILE) / 20)
+
+    var bits = effBits(tx, tz, pf)
+    var R = SHIFT_MAX_DIST
+    for (var attempt = 0; attempt < 8; attempt++) {
+      var i = (pci + ((Math.random() * (2 * R + 1)) | 0) - R + CELLS) % CELLS
+      var j = (pcj + ((Math.random() * (2 * R + 1)) | 0) - R + CELLS) % CELLS
+      var axis = Math.random() < 0.5 ? 'W' : 'N'
+      var isSeam = (axis === 'W' && i === 0) || (axis === 'N' && j === 0)
+      var target = !edgeOpen(bits, axis, i, j)
+      if (isSeam && !target) continue          // emenda nunca fecha
+      var test = bits.slice(0)
+      setEdge(test, axis, i, j, target)
+      if (!tileConnected(test)) continue       // nunca isola area
+      setEdge(bits, axis, i, j, target)
+      carveOrFill(level, tx, tz, pf, axis, i, j, !target)
+      DMZ.mods[modKey(tx, tz, pf, axis, i, j)] = target ? 1 : 0
+      DMZ.dirty = true
+      DMZ.eff[(tx + '|' + tz + '|' + pf)] = null
+      effects(server, player, px, player.y, pz, target)
+      return true
+    }
+    return false
+  }
+
+  function effects(server, player, x, y, z, opening) {
+    var snd = opening ? 'minecraft:block.stone.break' : 'minecraft:block.stone.place'
+    var prt = opening ? 'minecraft:poof' : 'minecraft:large_smoke'
+    try {
+      server.runCommandSilent('execute in ' + DIM_ID + ' positioned ' + x + ' ' + y + ' ' + z +
+        ' run playsound ' + snd + ' block @a[distance=..44] ~ ~ ~ 1.5 0.55')
+      server.runCommandSilent('execute in ' + DIM_ID + ' positioned ' + x + ' ' + y + ' ' + z +
+        ' run particle ' + prt + ' ~ ~ ~ 4 3 4 0.02 45 force')
+    } catch (e) { }
+    try {
+      player.displayClientMessage(Text.literal(opening ? 'A parede se abre...' : 'A parede se fecha...'), true)
+    } catch (e) { }
+  }
+
+  // ------------------------------------------------------------- regras -----
+  // camada de barreira no topo (gerada pelo flat): ceu visivel, ninguem sobe
+  var CEIL_Y = FLOORS * PITCH            // 220
+  var MAT_LIST = ['minecraft:stone_bricks', 'minecraft:cracked_stone_bricks',
+    'minecraft:mossy_stone_bricks', 'minecraft:moss_block', 'minecraft:ladder', 'minecraft:barrier']
+  var MATS = {}
+  for (var mi = 0; mi < MAT_LIST.length; mi++) MATS[MAT_LIST[mi]] = 1
+
+  function blockIdOf(state) {
+    try { return String(REG.BLOCK.getKey(state.getBlock())) } catch (e) { return '' }
+  }
+
+  // a posicao faz parte da ESTRUTURA do labirinto (laje, parede, poco, barreira)?
+  // fora dessas posicoes o jogador constroi e quebra o que quiser.
+  function isStructurePos(x, y, z) {
+    if (y < 0 || y > CEIL_Y) return false
+    if (y >= CEIL_Y) return true                       // barreira invisivel
+    if ((y % PITCH) < PLATE) return true               // laje (piso/teto do andar)
+    var f = Math.floor((y - PLATE) / PITCH)
+    if (f < 0 || f >= FLOORS) return false
+    if (isWallBlock(x, z, effBits(Math.floor(x / TILE), Math.floor(z / TILE), f))) return true
+    for (var s = 0; s < SHAFTS.length; s++) {
+      if (x === SHAFTS[s][0] && (z === SHAFTS[s][1] || z === SHAFTS[s][1] - 1)) return true
+    }
+    return false
+  }
+
+  function onBlockBreak(event) {
+    try {
+      var lvl = event.getLevel()
+      if (String(lvl.dimension).indexOf('dreammaze') < 0) return
+      if (!MATS[blockIdOf(event.getState())]) return
+      var pos = event.getPos()
+      if (!isStructurePos(pos.x, pos.y, pos.z)) return
+      event.setCanceled(true)
+      var pl = event.getPlayer()
+      if (pl) {
+        var now = Date.now()
+        if (!DMZ.breakMsg[pl.name] || now - DMZ.breakMsg[pl.name] > 1500) {
+          DMZ.breakMsg[pl.name] = now
+          pl.displayClientMessage(Text.literal('A estrutura do labirinto nao pode ser quebrada'), true)
+        }
+      }
+    } catch (e) { console.error('[DreamMaze] break: ' + e) }
+  }
+
+  function onExplosionStart(event) {
+    try {
+      if (String(event.getLevel().dimension).indexOf('dreammaze') >= 0) event.setCanceled(true)
+    } catch (e) { }
+  }
+
+  // so nasce mob que o jogador colocar (spawner, ovo, /summon, criacao)
+  var BLOCKED_SPAWNS = {
+    NATURAL: 1, CHUNK_GENERATION: 1, STRUCTURE: 1, PATROL: 1, REINFORCEMENT: 1,
+    JOCKEY: 1, EVENT: 1, TRIGGERED: 1, TRIAL_SPAWNER: 1
+  }
+
+  function onFinalizeSpawn(event) {
+    try {
+      if (String(event.getLevel().dimension).indexOf('dreammaze') < 0) return
+      if (BLOCKED_SPAWNS[String(event.getSpawnType())]) event.setCanceled(true)
+    } catch (e) { }
+  }
+
+  // sem voo dentro do labirinto (creativo/elytra); devolve ao sair
+  function guardFlight(player, inDim) {
+    try {
+      var ab = player.abilities
+      if (!ab) return
+      if (inDim) {
+        if (ab.mayfly || ab.flying) {
+          ab.mayfly = false
+          ab.flying = false
+          player.onUpdateAbilities()
+          DMZ.noFly[player.name] = 1
+        }
+        return
+      }
+      if (DMZ.noFly[player.name]) {
+        delete DMZ.noFly[player.name]
+        if (player.isCreative() || player.isSpectator()) {
+          ab.mayfly = true
+          player.onUpdateAbilities()
+        }
+      }
+    } catch (e) { }
+  }
+
+  // ------------------------------------------------------------- persist ----
+  function saveMods(server) {
+    if (!DMZ.dirty) return
+    try {
+      server.persistentData.putString('dreammaze.mods', JSON.stringify(DMZ.mods))
+      DMZ.dirty = false
+    } catch (e) { console.error('[DreamMaze] save mods: ' + e) }
+  }
+
+  function loadMods(server) {
+    DMZ.built = {}
+    try {
+      var raw = server.persistentData.getString('dreammaze.mods')
+      if (raw && raw.length > 2) DMZ.mods = JSON.parse(raw)
+    } catch (e) { console.error('[DreamMaze] load mods: ' + e) }
+    console.info('[DreamMaze] overlay carregado: ' + Object.keys(DMZ.mods).length + ' paredes alteradas')
+  }
+
+  // chamado pelo ChunkEvent.Load: SO enfileira (nunca toca no Level)
+  function onChunkLoad(event) {
+    DMZ.stats.ev++
+    if (DMZ.stats.ev <= 3) console.info('[DreamMaze] ChunkEvent.Load #' + DMZ.stats.ev + ' em ' + String(event.getLevel().dimension))
+    if (String(event.getLevel().dimension).indexOf('dreammaze') < 0) return
+    var cp = event.getChunk().getPos()
+    var key = cp.x + ',' + cp.z
+    if (DMZ.built[key] || DMZ.queue[key]) return
+    if (DMZ.queueN > 8000) return
+    DMZ.queue[key] = [cp.x, cp.z, 0]
+    DMZ.queueN++
+    DMZ.stats.enq++
+  }
+
+  // Constroi no maximo BUILD_MAX_PER_TICK chunks dentro de BUILD_BUDGET_MS.
+  // So mexe em chunk JA carregado (hasChunk) -> nunca forca load sincrono.
+  function drainQueue(server) {
+    var lvl = null
+    var t0 = Date.now()
+    var done = 0
+
+    // 1o passe: casca visivel
+    for (var k in DMZ.queue) {
+      if (done >= BUILD_MAX_PER_TICK || (Date.now() - t0) > BUILD_BUDGET_MS) break
+      if (!lvl) lvl = dreamLevel(server)
+      if (!lvl) return
+      var e = DMZ.queue[k]
+      var src = null
+      try { src = lvl.getChunkSource() } catch (es) { DMZ.stats.err++; continue }
+      if (!src || !src.hasChunk(e[0], e[1])) {
+        // ainda nao apareceu no cache (ou saiu): tenta de novo por ate 60 ticks
+        e[2] = (e[2] | 0) + 1
+        DMZ.stats.miss++
+        if (e[2] > 60) { delete DMZ.queue[k]; DMZ.queueN-- }
+        continue
+      }
+      delete DMZ.queue[k]
+      DMZ.queueN--
+      var key = e[0] + ',' + e[1]
+      try {
+        if (!DMZ.api.alreadyBuilt(lvl, e[0], e[1])) {
+          DMZ.api.buildChunk(lvl, e[0], e[1], 0)
+          DMZ.api.markBuilt(key)
+          DMZ.stats.built++
+        }
+        // agenda o interior (invisivel) para quando sobrar tempo
+        if (!HOLLOW && !DMZ.built2[key] && !DMZ.queue2[key] && DMZ.queue2N < 8000) {
+          DMZ.queue2[key] = [e[0], e[1]]
+          DMZ.queue2N++
+        }
+      } catch (err) {
+        console.error('[DreamMaze] build ' + key + ': ' + err)
+      }
+      done++
+    }
+
+    // 2o passe: so se a casca ja esta em dia e ainda ha orcamento
+    if (done === 0 && DMZ.queue2N > 0) {
+      for (var k2 in DMZ.queue2) {
+        if (done >= BUILD_MAX_PER_TICK || (Date.now() - t0) > BUILD_BUDGET_MS) break
+        if (!lvl) lvl = dreamLevel(server)
+        if (!lvl) return
+        var e2 = DMZ.queue2[k2]
+        var src2 = lvl.getChunkSource()
+        if (!src2 || !src2.hasChunk(e2[0], e2[1])) {
+          e2[2] = (e2[2] | 0) + 1
+          if (e2[2] > 60) { delete DMZ.queue2[k2]; DMZ.queue2N-- }
+          continue
+        }
+        delete DMZ.queue2[k2]
+        DMZ.queue2N--
+        var key2 = e2[0] + ',' + e2[1]
+        try {
+          if (!interiorBuilt(lvl, e2[0], e2[1])) DMZ.api.buildChunk(lvl, e2[0], e2[1], 1)
+          DMZ.built2[key2] = 1
+        } catch (err2) {
+          console.error('[DreamMaze] interior ' + key2 + ': ' + err2)
+        }
+        done++
+      }
+    }
+    DMZ.lastBuild = done
+  }
+
+  function dreamLevel(server) {
+    var it = server.getAllLevels().iterator()
+    while (it.hasNext()) {
+      var l = it.next()
+      if (String(l.dimension).indexOf('dreammaze') >= 0) return l
+    }
+    return null
+  }
+
+  // ------------------------------------------------------------------ API ---
+  DMZ.cfg = {
+    shiftPeriod: SHIFT_PERIOD, shiftCooldown: SHIFT_COOLDOWN,
+    buildBudgetMs: BUILD_BUDGET_MS, buildMaxPerTick: BUILD_MAX_PER_TICK,
+    hollow: HOLLOW, floors: FLOORS, pitch: PITCH, plate: PLATE, wallH: WALLH, tile: TILE
+  }
+  DMZ.api = {
+    buildChunk: buildChunk,
+    alreadyBuilt: alreadyBuilt,
+    markBuilt: markBuilt,
+    saveMods: saveMods,
+    loadMods: loadMods,
+    drainQueue: drainQueue,
+    onChunkLoad: onChunkLoad,
+    interiorBuilt: interiorBuilt,
+    isWallBlock: isWallBlock,
+    exposedAt: exposedAt,
+    wallAtU: wallAtU,
+    tileConnected: tileConnected,
+    effBits: effBits,
+    base: BASE,
+    shafts: SHAFTS,
+    shiftOneWall: shiftOneWall,
+    isStructurePos: isStructurePos,
+    blockIdOf: blockIdOf,
+    onBlockBreak: onBlockBreak,
+    onExplosionStart: onExplosionStart,
+    onFinalizeSpawn: onFinalizeSpawn,
+    debugCmd: debugCmd,
+    rebuild: rebuild,
+    guardFlight: guardFlight,
+    dreamLevel: dreamLevel,
+    cfg: { FLOORS: FLOORS, PITCH: PITCH, PLATE: PLATE, WALLH: WALLH, TILE: TILE, UNIT: UNIT, HEIGHT: HEIGHT }
+  }
+
+  // -------------------------------------------------------------- registro ---
+  // Versionado: /reload reavalia o script e registra handlers novos; os antigos
+  // ficam inertes (checam DMZ.ver[kind] !== VER). Sem duplicar trabalho.
+  var VER = 5
+  function needReg(kind) {
+    if (DMZ.ver[kind] === VER) return false
+    DMZ.ver[kind] = VER
+    return true
+  }
+  function stale(kind) { return DMZ.ver[kind] !== VER }
+
+  try {
+    var ChunkLoad = Java.loadClass('net.neoforged.neoforge.event.level.ChunkEvent$Load')
+    // NUNCA tocar no Level aqui: durante o load o chunk pode nao estar no cache
+    // e level.getBlockState/setBlock fazem getChunk -> trava a thread (c2me).
+    // Aqui so enfileira; quem constroi e o ServerEvents.tick, com orcamento.
+    NativeEvents.onEvent(ChunkLoad, function (event) {
+      try { DMZ.api.onChunkLoad(event) } catch (e) { console.error('[DreamMaze] chunk: ' + e) }
+    })
+  } catch (e) { console.error('[DreamMaze] registro ChunkEvent: ' + e) }
+
+  if (needReg('break')) try {
+    var BreakEvent = Java.loadClass('net.neoforged.neoforge.event.level.BlockEvent$BreakEvent')
+    NativeEvents.onEvent(BreakEvent, function (event) { if (stale('break')) return; onBlockBreak(event) })
+  } catch (e) { console.error('[DreamMaze] registro BreakEvent: ' + e) }
+
+  if (needReg('boom')) try {
+    var ExplosionStart = Java.loadClass('net.neoforged.neoforge.event.level.ExplosionEvent$Start')
+    NativeEvents.onEvent(ExplosionStart, function (event) { if (stale('boom')) return; onExplosionStart(event) })
+  } catch (e) { console.error('[DreamMaze] registro ExplosionEvent: ' + e) }
+
+  if (needReg('spawn')) try {
+    var FinalizeSpawn = Java.loadClass('net.neoforged.neoforge.event.entity.living.FinalizeSpawnEvent')
+    NativeEvents.onEvent(FinalizeSpawn, function (event) { if (stale('spawn')) return; onFinalizeSpawn(event) })
+  } catch (e) { console.error('[DreamMaze] registro FinalizeSpawn: ' + e) }
+
+  if (needReg('loaded')) try {
+    ServerEvents.loaded(function (event) { if (stale('loaded')) return; loadMods(event.server) })
+  } catch (e) { console.error('[DreamMaze] registro loaded: ' + e) }
+
+  if (needReg('tick')) try {
+    ServerEvents.tick(function (event) {
+      if (stale('tick')) return
+      var server = event.server
+      if (!DMZ.inited) { DMZ.inited = true; DMZ.api.loadMods(server) }
+      if (server.tickCount % 100 === 0) DMZ.api.saveMods(server)
+      // fila de construcao (nunca bloqueia: orcamento por tick)
+      if (DMZ.queueN > 0) DMZ.api.drainQueue(server)
+      var players = server.getPlayerList().getPlayers()
+      for (var fp = 0; fp < players.size(); fp++) {
+        var fpl = players.get(fp)
+        var fIn = String(fpl.level.dimension).indexOf('dreammaze') >= 0
+        guardFlight(fpl, fIn)
+        // caiu abaixo do mundo (espectador atravessa o piso em min_y=0) -> volta
+        if (fIn && fpl.y < 0.5) {
+          try {
+            server.runCommandSilent('execute in ' + DIM_ID + ' run tp ' + fpl.name + ' 215.5 2 215.5')
+            fpl.tell(Text.literal('DreamMaze: voce caiu fora do mundo - voltando para a entrada'))
+          } catch (ef) { }
+        }
+      }
+      if (!DMZ.wallsEnabled) return
+      if (server.tickCount % DMZ.cfg.shiftPeriod !== 0) return
+      for (var p = 0; p < players.size(); p++) {
+        var pl = players.get(p)
+        try {
+          if (String(pl.level.dimension).indexOf('dreammaze') < 0) continue
+          var last = DMZ.session[pl.name] || -99999
+          if (server.tickCount - last < DMZ.cfg.shiftCooldown) continue
+          var n = 1 + ((Math.random() * 2) | 0)
+          for (var q = 0; q < n; q++) DMZ.api.shiftOneWall(server, pl.level, pl)
+          DMZ.session[pl.name] = server.tickCount
+        } catch (e) { console.error('[DreamMaze] shift: ' + e) }
+      }
+    })
+  } catch (e) { console.error('[DreamMaze] registro tick: ' + e) }
+
+  // ------------------------------------------------------------- comandos ---
+  function msg(ctx, s) {
+    try {
+      var p = ctx.source.player
+      if (p) p.tell(Text.literal(s))
+      else ctx.source.sendSuccess(function () { return Text.literal(s) }, false)
+    } catch (e) { }
+  }
+
+  function enter(ctx, floorArg) {
+    var player = ctx.source.player
+    if (!player) { ctx.source.sendFailure(Text.literal('Somente jogador')); return 0 }
+    var server = player.level.getServer()
+    var floor = Math.max(0, Math.min(FLOORS - 1, floorArg | 0))
+    var x = 215.5
+    var z = 215.5
+    var y = floor * PITCH + PLATE
+    try {
+      if (String(player.level.dimension).indexOf('overworld') >= 0) {
+        player.persistentData.putString('dreammaze.back',
+          player.x + '|' + player.y + '|' + player.z)
+      }
+    } catch (e) { }
+    // NAO pre-gerar em lote: com c2me isso trava a thread principal.
+    // O chunk do destino carrega sozinho no teleporte; o resto vem pela fila.
+    try {
+      var lvl = dreamLevel(server)
+      if (lvl) lvl.getChunk(Math.floor(x / 16), Math.floor(z / 16))
+    } catch (e) { console.error('[DreamMaze] chunk do destino: ' + e) }
+    server.runCommandSilent('execute in ' + DIM_ID + ' run tp ' + player.name + ' ' + x + ' ' + y + ' ' + z)
+    player.tell(Text.literal('DreamMaze - andar ' + (floor + 1) + '/' + FLOORS))
+    return 1
+  }
+
+  function leave(ctx) {
+    var player = ctx.source.player
+    if (!player) return 0
+    var server = player.level.getServer()
+    var ow = server.overworld()
+    var sp = ow.getSharedSpawnPos()
+    var tx = sp.x
+    var ty = 80
+    var tz = sp.z
+    var back = null
+    try { back = player.persistentData.getString('dreammaze.back') } catch (e) { }
+    if (back && back.length > 4) {
+      var p = back.split('|')
+      tx = parseFloat(p[0]); ty = parseFloat(p[1]); tz = parseFloat(p[2])
+    }
+    server.runCommandSilent('execute in minecraft:overworld run tp ' + player.name + ' ' + tx + ' ' + ty + ' ' + tz)
+    return 1
+  }
+
+  function status(ctx) {
+    var player = ctx.source.player
+    if (!player) return 0
+    var inDim = String(player.level.dimension).indexOf('dreammaze') >= 0
+    var lines = ['DreamMaze: ' + (inDim ? 'dentro' : 'fora')]
+    if (inDim) {
+      var px = Math.floor(player.x)
+      var pz = Math.floor(player.z)
+      var f = Math.floor((player.y - PLATE) / PITCH)
+      lines.push('andar ' + (f + 1) + '/' + FLOORS + '   celula ' +
+        Math.floor(mod(px, TILE) / 20) + ',' + Math.floor(mod(pz, TILE) / 20) +
+        '   tile ' + Math.floor(px / TILE) + ',' + Math.floor(pz / TILE))
+    }
+    lines.push('paredes movedicas: ' + (DMZ.wallsEnabled ? 'on' : 'off') +
+      '   alteracoes salvas: ' + Object.keys(DMZ.mods).length)
+    lines.push('fila de construcao: casca ' + DMZ.queueN + ' | interior ' + DMZ.queue2N)
+    lines.push('padrao: 400x400 blocos, 10 andares, 0 becos sem saida (verificado)')
+    for (var i = 0; i < lines.length; i++) player.tell(Text.literal(lines[i]))
+    return 1
+  }
+
+  // re-enfileira os chunks JA carregados ao redor (para consertar area ja gerada)
+  function rebuild(ctx, r) {
+    var player = ctx.source.player
+    if (!player) return 0
+    var server = player.level.getServer()
+    var lvl = dreamLevel(server)
+    if (!lvl) { msg(ctx, 'Dimensao nao encontrada'); return 0 }
+    r = Math.max(1, Math.min(24, r | 0))
+    var ccx = Math.floor(player.x) >> 4
+    var ccz = Math.floor(player.z) >> 4
+    var src = lvl.getChunkSource()
+    var n = 0
+    for (var dx = -r; dx <= r; dx++) {
+      for (var dz = -r; dz <= r; dz++) {
+        var cx = ccx + dx
+        var cz = ccz + dz
+        var key = cx + ',' + cz
+        try { if (!src.hasChunk(cx, cz)) continue } catch (e) { continue }
+        delete DMZ.built[key]
+        delete DMZ.built2[key]
+        if (!DMZ.queue[key]) { DMZ.queue[key] = [cx, cz, 0]; DMZ.queueN++ }
+        n++
+      }
+    }
+    player.tell(Text.literal('DreamMaze: ' + n + ' chunks enfileirados (raio ' + r + ')'))
+    return 1
+  }
+
+  function debugCmd(ctx) {
+    var player = ctx.source.player
+    var server = player ? player.level.getServer() : ctx.source.server
+    var lvl = dreamLevel(server)
+    var lines = []
+    lines.push('dim do jogador: ' + (player ? String(player.level.dimension) : '?'))
+    lines.push('dreamLevel: ' + (lvl ? String(lvl.dimension) : 'NAO ACHOU'))
+    var st = DMZ.stats
+    lines.push('eventos de chunk: ' + st.ev + '  enfileirados: ' + st.enq +
+      '  construidos: ' + st.built + '  sem chunk: ' + st.miss + '  erros: ' + st.err)
+    lines.push('fila casca: ' + DMZ.queueN + '  fila interior: ' + DMZ.queue2N +
+      '  marcados: ' + Object.keys(DMZ.built).length)
+    if (player && lvl) {
+      var cx = Math.floor(player.x) >> 4
+      var cz = Math.floor(player.z) >> 4
+      var has = false
+      try { has = lvl.getChunkSource().hasChunk(cx, cz) } catch (e) { }
+      lines.push('chunk do jogador ' + cx + ',' + cz + ' carregado: ' + has +
+        '  ja construido: ' + !!DMZ.built[cx + ',' + cz] +
+        '  sonda jaBuilt: ' + (function () { try { return DMZ.api.alreadyBuilt(lvl, cx, cz) } catch (e) { return 'erro: ' + e } })())
+      var bits = DMZ.api.effBits(Math.floor(player.x / TILE), Math.floor(player.z / TILE), 0)
+      lines.push('parede na celula do jogador: ' + DMZ.api.isWallBlock(Math.floor(player.x), Math.floor(player.z), bits))
+    }
+    for (var i = 0; i < lines.length; i++) player.tell(Text.literal(lines[i]))
+    return 1
+  }
+
+  function reset(ctx) {
+    var player = ctx.source.player
+    var server = player ? player.level.getServer() : ctx.source.server
+    DMZ.mods = {}
+    DMZ.eff = {}
+    DMZ.effCount = 0
+    DMZ.dirty = true
+    saveMods(server)
+    msg(ctx, 'Overlay limpo (chunks ja gerados mantem o estado antigo)')
+    return 1
+  }
+
+  try {
+    ServerEvents.commandRegistry(function (event) {
+      var C = event.commands
+      var A = event.arguments
+      event.register(
+        C.literal('dreammaze')
+          .executes(function (ctx) { return status(ctx) })
+          .then(C.literal('enter')
+            .executes(function (ctx) { return enter(ctx, 0) })
+            .then(C.argument('andar', A.INTEGER.create(event))
+              .executes(function (ctx) { return enter(ctx, A.INTEGER.getResult(ctx, 'andar')) })))
+          .then(C.literal('leave').executes(function (ctx) { return leave(ctx) }))
+          .then(C.literal('status').executes(function (ctx) { return status(ctx) }))
+          .then(C.literal('debug').executes(function (ctx) { return debugCmd(ctx) }))
+          .then(C.literal('rebuild')
+            .executes(function (ctx) { return rebuild(ctx, 8) })
+            .then(C.argument('raio', A.INTEGER.create(event))
+              .executes(function (ctx) { return rebuild(ctx, A.INTEGER.getResult(ctx, 'raio')) })))
+          .then(C.literal('reset')
+            .requires(function (src) { return src.hasPermission(2) })
+            .executes(function (ctx) { return reset(ctx) }))
+          .then(C.literal('walls')
+            .requires(function (src) { return src.hasPermission(2) })
+            .then(C.literal('on').executes(function (ctx) {
+              DMZ.wallsEnabled = true; msg(ctx, 'Paredes movedicas: LIGADAS'); return 1
+            }))
+            .then(C.literal('off').executes(function (ctx) {
+              DMZ.wallsEnabled = false; msg(ctx, 'Paredes movedicas: DESLIGADAS'); return 1
+            })))
+      )
+    })
+  } catch (e) { console.error('[DreamMaze] registro comando: ' + e) }
+
+  // expostos tambem para testes/outros scripts
+  DMZ.api.enter = enter
+  DMZ.api.leave = leave
+  DMZ.api.status = status
+  DMZ.api.reset = reset
+  DMZ.api.msg = msg
+
+})()

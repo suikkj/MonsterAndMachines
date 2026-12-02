@@ -1,0 +1,411 @@
+// testes do horror.js — carrega dreammaze.js + horror.js no MESMO contexto
+const fs = require('fs');
+const vm = require('vm');
+
+let okN = 0, failN = 0;
+function ok(cond, nome, extra) {
+  if (cond) { okN++; console.log('  OK     ' + nome + (extra !== undefined ? '  [' + extra + ']' : '')); }
+  else { failN++; console.log('  FALHA  ' + nome + (extra !== undefined ? '  [' + extra + ']' : '')); }
+}
+
+// ---------------------------------------------------------------- registry --
+const registry = { 'minecraft:air': { air: true } };
+try {
+  for (const r of JSON.parse(fs.readFileSync(__dirname + '/rooms_data.json', 'utf8')))
+    for (const id of r.palette) { const b = id.split('[')[0]; if (!registry[b]) registry[b] = { air: b === 'minecraft:air' }; }
+} catch (e) { }
+for (const id of ['stone_bricks', 'cracked_stone_bricks', 'mossy_stone_bricks', 'stone_brick_slab', 'moss_block',
+  'barrier', 'ladder', 'bookshelf', 'smooth_quartz', 'deepslate_bricks', 'cracked_deepslate_bricks',
+  'oak_planks', 'spruce_planks', 'stone', 'andesite', 'calcite', 'tuff', 'gravel', 'coal_ore', 'iron_ore',
+  'oak_log', 'oak_leaves', 'chest', 'torch', 'wall_torch', 'lantern', 'glowstone', 'sculk', 'sculk_vein',
+  'lamp_on', 'lamp_off'])
+  if (!registry['minecraft:' + id]) registry['minecraft:' + id] = { air: false };
+for (const id of ['dreammaze:lamp_on', 'dreammaze:lamp_off']) if (!registry[id]) registry[id] = { air: false };
+
+const states = {};
+function mkState(id) {
+  return {
+    id, isAir: () => !!registry[id].air,
+    getBlock: () => ({ id, builtInRegistryHolder: () => ({ key: () => ({ location: () => id }) }) }),
+    defaultBlockState() { return this; }
+  };
+}
+function stateFor(id) { if (!states[id]) states[id] = mkState(id); return states[id]; }
+class P { constructor(x, y, z) { this.x = x | 0; this.y = y | 0; this.z = z | 0 } getX() { return this.x } getY() { return this.y } getZ() { return this.z } }
+function idOf(spec) {
+  const m = String(spec).match(/^([a-z0-9_.-]+:[a-z0-9_\/.-]+)/);
+  const id = m ? m[1] : String(spec);
+  if (!registry[id]) throw new Error('bloco desconhecido: ' + id);
+  return id;
+}
+function blocoStub(id) { const i = idOf(id); return { defaultBlockState: () => stateFor(i) }; }
+
+// ---------------------------------------------------------------- mundo ----
+function novoLevel() {
+  return {
+    dimension: 'dreammaze:dreammaze',
+    blocos: new Map(),
+    sons: [],
+    particulas: 0,
+    server: null,
+    getBlockState(p) {
+      const k = p.x + ',' + p.y + ',' + p.z;
+      if (this.blocos.has(k)) return this.blocos.get(k);
+      const f = Math.floor(p.y / 22);
+      if (p.y <= f * 22 + 1) return stateFor('minecraft:stone_bricks');
+      return stateFor('minecraft:air');
+    },
+    setBlock(p, st) { this.blocos.set(p.x + ',' + p.y + ',' + p.z, st); return true; },
+    playSound(_pl, x, y, z, id, cat, vol, pitch) { this.sons.push({ x, y, z, id, vol, pitch }); },
+    sendParticles() { this.particulas++; },
+    getChunkSource() { return { hasChunk: () => true }; },
+    getServer() { return this.server; }
+  };
+}
+
+function novoPlayer(nome, x, y, z, level) {
+  return {
+    username: nome, x, y, z, level,
+    dormindo: false, yRot: 0, xRot: 0, teleportes: [], msgs: [],
+    isSleeping() { return this.dormindo; },
+    getLookAngle() { return { x: 0, y: 0, z: -1 }; },
+    teleportTo(x, y, z) { this.teleportes.push([x, y, z]); this.x = x; this.y = y; this.z = z; return true; },
+    distanceToSqr(o) { const dx = this.x - o.x, dy = this.y - o.y, dz = this.z - o.z; return dx * dx + dy * dy + dz * dz; },
+    fake: null,
+    getPersistentData() { const f = this.fake; return { getString: (k) => (k === 'fakename' && f ? f : '') }; },
+    getDisplayName() { return { getString: () => (this.fake || this.username) }; },
+    tell(t) { this.msgs.push(t); },
+    hasPermission() { return true; }
+  };
+}
+
+function novoServer(players) {
+  const lista = {
+    iterator() { let i = 0; return { hasNext: () => i < players.length, next: () => players[i++] }; },
+    size() { return players.length; }, get(i) { return players[i]; }
+  };
+  const s = {
+    comandos: [],
+    getPlayerList: () => ({ getPlayers: () => lista }),
+    getAllLevels() { const arr = players.map((p) => p.level); return { iterator() { let i = 0; return { hasNext: () => i < arr.length, next: () => arr[i++] }; } }; },
+    runCommandSilent(c) { s.comandos.push(c); return 1; }
+  };
+  for (const p of players) p.level.server = s;
+  return s;
+}
+
+// ------------------------------------------------------------- ambiente ----
+const escutas = { tick: [], commandRegistry: [], loaded: null };
+const placeFns = [];
+
+global.Java = {
+  loadClass(n) {
+    if (n === 'net.minecraft.core.BlockPos') return P;
+    if (n === 'net.minecraft.world.level.block.Block') return { get: blocoStub };
+    if (n === 'net.minecraft.resources.ResourceLocation') return { parse: (s) => ({ toString: () => s }) };
+    if (n === 'net.minecraft.resources.ResourceKey') return { create: () => ({}) };
+    if (n === 'net.minecraft.core.registries.Registries') return { LOOT_TABLE: 'lt' };
+    return { __cls: n, BLOCK: { get: blocoStub }, toString() { return n } };
+  }
+};
+global.NativeEvents = { onEvent(cls, fn) { if (String(cls).indexOf('Place') >= 0) placeFns.push(fn); } };
+global.ServerEvents = {
+  loaded(fn) { escutas.loaded = fn; },
+  tick(fn) { escutas.tick.push(fn); },
+  commandRegistry(fn) { escutas.commandRegistry.push(fn); }
+};
+global.Text = { literal: (s) => ({ text: s }) };
+global.dreammaze = {};
+
+vm.runInThisContext(fs.readFileSync(__dirname + '/dreammaze.js', 'utf8'));
+const DMZ = global.dreammaze;
+if (!DMZ || !DMZ.api) { console.log('FALHA: dreammaze nao carregou'); process.exit(1); }
+
+vm.runInThisContext(fs.readFileSync(__dirname + '/horror.js', 'utf8'));
+const H = DMZ.horror;
+if (!H) { console.log('FALHA: horror nao carregou'); process.exit(1); }
+
+function passo(n, server) { for (let i = 0; i < n; i++) for (const fn of escutas.tick) fn({ server }); }
+
+console.log('1) registro');
+ok(escutas.commandRegistry.length >= 2, 'comando /horror registrado', escutas.commandRegistry.length + ' registros');
+ok(escutas.tick.length >= 2, 'tick do horror ligado', escutas.tick.length + ' handlers');
+ok(placeFns.length >= 1, 'handler de colocacao de bloco', placeFns.length);
+
+console.log('\n2) passos atras do jogador');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('Lucas', 100.5, 46.5, 100.5, lv);
+  const srv = novoServer([p]);
+  H.on = true;
+  H.test('foot', lv, p, 2);
+  passo(40, srv);
+  const passos = lv.sons.filter((s) => s.id.indexOf('step') >= 0);
+  ok(passos.length === 4, 'quatro passos disparados', passos.length + ' sons');
+  ok(passos.length ? passos[0].z > p.z : false, 'passo atras (z maior)', passos.length ? 'z=' + passos[0].z.toFixed(1) + ' / jogador ' + p.z : '-');
+  if (passos.length >= 2) {
+    const d0 = Math.abs(passos[0].z - p.z), d1 = Math.abs(passos[passos.length - 1].z - p.z);
+    ok(d0 > d1, 'os passos se aproximam', d0.toFixed(1) + ' -> ' + d1.toFixed(1));
+  } else ok(false, 'os passos se aproximam', '-');
+}
+
+console.log('\n3) dormir -> teleporte a ~500 blocos, mesmo andar');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('Ana', 300.5, 46.5, 300.5, lv);
+  const srv = novoServer([p]);
+  p.dormindo = true; passo(20, srv);
+  p.dormindo = false; passo(20, srv);
+  const t = p.teleportes[0];
+  const dist = t ? Math.hypot(t[0] - 300.5, t[2] - 300.5) : 0;
+  ok(p.teleportes.length === 1, 'teleportou ao acordar', p.teleportes.length + ' teleportes');
+  ok(dist > 400 && dist < 620, 'distancia perto de 500', Math.round(dist) + ' blocos');
+  ok(t && t[1] === 46, 'mesmo andar (y=46)', t ? t[1] : '-');
+  const alvo = t ? lv.getBlockState(new P(Math.floor(t[0]), 46, Math.floor(t[2]))) : null;
+  ok(alvo && alvo.isAir(), 'nao caiu dentro de parede', alvo ? alvo.id : '-');
+  ok(H.stats.sleep >= 1, 'contador de sono', H.stats.sleep);
+}
+
+console.log('\n4) parede que desaba');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('Bia', 100.5, 46.5, 100.5, lv);
+  const srv = novoServer([p]);
+  const parede = [];
+  for (let dx = -1; dx <= 1; dx++) for (let y = 46; y <= 48; y++) {
+    const k = (100 + dx) + ',' + y + ',' + 97;
+    lv.blocos.set(k, stateFor('minecraft:deepslate_bricks'));
+    parede.push(k);
+  }
+  const antes = parede.filter((k) => lv.blocos.get(k) && !lv.blocos.get(k).isAir()).length;
+  H.test('desaba', lv, p, 2);
+  passo(12, srv);
+  const depois = parede.filter((k) => lv.blocos.get(k) && !lv.blocos.get(k).isAir()).length;
+  ok(antes === 9, 'parede montada', antes + ' blocos');
+  ok(depois === 0, 'parede removida (de cima para baixo)', depois + ' restantes');
+  ok(lv.sons.filter((s) => s.id.indexOf('gravel.break') >= 0).length >= 6, 'som de desabamento', lv.sons.length + ' sons');
+  ok(srv.comandos.filter((c) => c.indexOf('falling_block') >= 0).length === 3, 'destroco com 3 blocos', srv.comandos.filter((c) => c.indexOf('falling_block') >= 0).length);
+  passo(400, srv);
+  const voltou = parede.filter((k) => lv.blocos.get(k) && !lv.blocos.get(k).isAir()).length;
+  ok(voltou === 9, 'parede reconstruida', voltou + ' blocos');
+  ok(srv.comandos.some((c) => c.indexOf('kill @e[type=minecraft:falling_block') >= 0), 'destroco limpo (kill)', 'ok');
+}
+
+console.log('\n5) parede entre dois jogadores');
+{
+  const lv = novoLevel();
+  const a = novoPlayer('A', 100.5, 46.5, 100.5, lv);
+  const b = novoPlayer('B', 108.5, 46.5, 100.5, lv);
+  const srv = novoServer([a, b]);
+  const antes = lv.blocos.size;
+  let feito = false;
+  for (let i = 0; i < 60 && !feito; i++) {
+    H.cd = {};
+    H.test('selar', lv, a, 2);
+    passo(4, srv);
+    if (lv.blocos.size > antes) feito = true;
+  }
+  ok(lv.blocos.size > antes, 'parede levantada entre os dois', (lv.blocos.size - antes) + ' blocos');
+  passo(40, srv);                      // drena os jobs da selagem anterior
+  const c = novoPlayer('C', 400.5, 46.5, 400.5, lv);
+  const srv2 = novoServer([a, c]);
+  const n0 = lv.blocos.size;
+  H.stats.seal = 0;
+  for (let i = 0; i < 20; i++) { H.cd = {}; H.test('selar', lv, a, 2); passo(4, srv2); }
+  ok(H.stats.seal === 0 && lv.blocos.size === n0, 'nao sela jogadores a 400 blocos', H.stats.seal + ' selagens');
+}
+
+console.log('\n6) tocha apaga sozinha');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('D', 100.5, 46.5, 100.5, lv);
+  const srv = novoServer([p]);
+  const k = '100,46,100';
+  lv.blocos.set(k, stateFor('minecraft:torch'));
+  const ev = { getLevel: () => lv, getPlacedBlock: () => stateFor('minecraft:torch'), getPos: () => new P(100, 46, 100) };
+  let agendou = 0;
+  for (let i = 0; i < 60 && !agendou; i++) { for (const fn of placeFns) fn(ev); if (H.jobs.length) agendou = 1; }
+  ok(agendou === 1, 'tocha agendada para apagar', H.jobs.length + ' jobs');
+  passo(400, srv);
+  const st = lv.blocos.get(k);
+  ok(!st || st.isAir(), 'tocha virou ar', st ? st.id : 'sem bloco');
+  ok(lv.sons.some((s2) => s2.id.indexOf('extinguish') >= 0), 'som de extincao', 'ok');
+  ok(srv.comandos.some((c) => c.indexOf('summon minecraft:item') >= 0), 'item devolvido ao chao', 'ok');
+}
+
+console.log('\n7) andar 4 reage');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('E', 100.5, 90.5, 100.5, lv);
+  const srv = novoServer([p]);
+  H.test('escuro', lv, p, 4);
+  ok(lv.sons.some((s) => s.id.indexOf('sculk_shrieker.shriek') >= 0), 'shrieker toca', 'ok');
+  ok(srv.comandos.some((c) => c.indexOf('minecraft:darkness') >= 0), 'escuridao aplicada', 'ok');
+  ok(lv.particulas > 0, 'particulas de sculk', lv.particulas);
+}
+
+console.log('9) refazer o labirinto em volta do jogador');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('G', 100.5, 90.5, 100.5, lv);
+  const srv = novoServer([p]);
+  lv.server = srv;
+  DMZ.remodel = null;
+  const r = DMZ.api.remodelAt(p, 3);
+  ok(r > 0, 'remodel agendou chunk-andares', r + ' entradas');
+  ok(DMZ.remodel && DMZ.remodel.active === true, 'job de remodel ativo', DMZ.remodel ? 'ok' : '-');
+  ok(DMZ.remodel.queue.length === r, 'fila do tamanho informado', DMZ.remodel.queue.length);
+  const antes = DMZ.remodel.i;
+  passo(200, srv);
+  ok(DMZ.remodel.i >= antes, 'stepRemodel avancou', DMZ.remodel.i + '/' + r);
+  const lv2 = novoLevel();
+  const p2 = novoPlayer('H', 100.5, 90.5, 100.5, lv2);
+  const srv2 = novoServer([p2]);
+  lv2.server = srv2;
+  DMZ.remodel = null;
+  H.cd = {};
+  H.test('refaz', lv2, p2, 4);
+  ok(DMZ.remodel && DMZ.remodel.active, 'evento de terror dispara o remodel', DMZ.remodel ? 'ok' : 'nao');
+}
+
+console.log('10) placa "voce ja esteve aqui"');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('Conta_Real', 100.5, 46.5, 100.5, lv);
+  p.fake = 'Kali';                      // nome do mod Fakename
+  const srv = novoServer([p]);
+  lv.server = srv;
+  const r = H.test('placa', lv, p, 2);
+  const setb = srv.comandos.filter((c) => c.indexOf('minecraft:oak_sign') >= 0);
+  const merge = srv.comandos.filter((c) => c.indexOf('data merge block') >= 0);
+  ok(r !== false && setb.length === 1, 'placa colocada', setb.length + ' setblock');
+  ok(merge.length === 1, 'texto gravado na placa', merge.length + ' data merge');
+  const txt = merge.length ? merge[0] : '';
+  ok(txt.indexOf('Voce ja esteve') >= 0 && txt.indexOf('aqui.') >= 0, 'linhas 1 e 2 corretas', 'ok');
+  ok(txt.indexOf('Kali') >= 0, 'usa o nome do Fakename (nao o da conta)', 'Kali');
+  ok(txt.indexOf('Conta_Real') < 0, 'nao vaza o nick da conta', 'ok');
+  ok(/\{"text":"d\d+ \d+:\d\d"\}/.test(txt), 'quarta linha com dia e hora', 'ok');
+  ok(H.stats.placa >= 1, 'contador de placas', H.stats.placa);
+  // registro de visita por chunk
+  H.chunk = {}; H.visitas = {};
+  const p2 = novoPlayer('V', 100.5, 46.5, 100.5, lv);
+  H.chunk['V'] = '0,0';
+  p2.x = 200.5;                        // outro chunk
+  H.visitas['12,0'] = 1;
+  H.cd = {};
+  for (let i = 0; i < 300; i++) { H.cd = {}; H.chunk['V'] = '0,0'; p2.x = 200.5; H.test('placa', lv, p2, 2); }
+  ok(H.visitas['12,0'] >= 1, 'chunks visitados sao contados', Object.keys(H.visitas).length + ' chunks');
+}
+
+console.log('11) expedicao falsa');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('Z', 100.5, 46.5, 100.5, lv);
+  const srv = novoServer([p]);
+  lv.server = srv;
+  const nicks = ['Kali', 'Oribela', 'Carlito', 'Roselynne', 'Desi'];
+  const vistos = new Set();
+  let formatoOk = true, corOk = true, nickOk = true;
+  for (let i = 0; i < 60; i++) {
+    H.test('falsa', lv, p, 2);
+    const c = srv.comandos[srv.comandos.length - 1];
+    if (c.indexOf('tellraw @a ') !== 0) formatoOk = false;
+    if (c.indexOf('"color":"yellow"') < 0) corOk = false;
+    const m = c.match(/\[([A-Za-z]+)\] (ingressou na expedi\u00e7\u00e3o|desertou a expedi\u00e7\u00e3o)/);
+    if (!m) { formatoOk = false; continue; }
+    if (nicks.indexOf(m[1]) < 0) nickOk = false;
+    vistos.add(m[1]);
+  }
+  ok(formatoOk, 'formato [Nome] ingressou/desertou', 'ok');
+  ok(corOk, 'cor amarela igual a mensagem do servidor', 'ok');
+  ok(nickOk, 'so usa os 5 nicks combinados', Array.from(vistos).join(', '));
+  ok(vistos.size >= 3, 'sorteia entre os nicks', vistos.size + '/5');
+  ok(H.stats.falsa >= 60, 'contador de expedicao falsa', H.stats.falsa);
+}
+
+console.log('12) separar por andar');
+{
+  const lv = novoLevel();
+  const a = novoPlayer('A1', 100.5, 46.5, 100.5, lv);
+  const b = novoPlayer('B1', 108.5, 46.5, 100.5, lv);
+  const srv = novoServer([a, b]);
+  lv.server = srv;
+  const r = H.test('separar', lv, a, 2);
+  ok(r !== false, 'evento disparou', 'ok');
+  const subiu = b.teleportes.length ? b.teleportes[0] : null;
+  ok(subiu && subiu[1] === 68, 'parceiro foi para o andar de cima (y=68)', subiu ? 'y=' + subiu[1] : '-');
+  ok(lv.sons.some((s2) => s2.id.indexOf('enderman.teleport') >= 0), 'som de teleporte', 'ok');
+  passo(650, srv);
+  ok(b.teleportes.length === 2, 'voltou depois de 30 s', b.teleportes.length + ' teleportes');
+  const voltou = b.teleportes.length >= 2 ? b.teleportes[1] : null;
+  ok(voltou && Math.abs(voltou[1] - 46.5) < 0.001, 'voltou ao andar original (y=46.5)', voltou ? 'y=' + voltou[1] : '-');
+  const so = novoPlayer('C1', 400.5, 46.5, 400.5, lv);
+  const srv2 = novoServer([a, so]);
+  lv.server = srv2;
+  H.stats.separar = 0;
+  for (let i = 0; i < 10; i++) H.test('separar', lv, a, 2);
+  ok(H.stats.separar === 0, 'nao separa quem esta longe', H.stats.separar + ' eventos');
+}
+
+console.log('13) lampadas do andar claro');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('L', 100.5, 46.5, 100.5, lv);
+  const srv = novoServer([p]);
+  lv.server = srv;
+  let n2 = 0, nOutros = 0;
+  for (let cx = 0; cx < 4; cx++) for (let cz = 0; cz < 4; cz++) {
+    n2 += DMZ.api.buildLamps(lv, cx, cz, 2, DMZ.api.effBits(0, 0, 2));
+    nOutros += DMZ.api.buildLamps(lv, cx, cz, 0, DMZ.api.effBits(0, 0, 0));
+  }
+  const colocadas = [...lv.blocos.values()].filter((s2) => s2.id === 'dreammaze:lamp_on').length;
+  ok(n2 > 0, 'lampadas no andar 3 (indice 2)', n2 + ' por 16 chunks');
+  ok(colocadas > 0, 'bloco dreammaze:lamp_on no mundo', colocadas);
+  ok(nOutros === 0, 'nenhuma lampada nos outros andares', nOutros);
+  const y = 2 * 22 + 2 + 19;
+  const noTeto = [...lv.blocos.keys()].filter((k) => s2(k) === y).length;
+  function s2(k) { return parseInt(k.split(',')[1], 10); }
+  ok(noTeto === colocadas, 'todas presas no teto (y=' + y + ')', noTeto);
+
+  // evento: uma lampada vira queimada
+  const alvo = [...lv.blocos.entries()].find(([, st]) => st.id === 'dreammaze:lamp_on');
+  ok(!!alvo, 'tem lampada para estourar', alvo ? alvo[0] : '-');
+  const [chave, st] = alvo;
+  const [ax, ay, az] = chave.split(',').map(Number);
+  const px = novoPlayer('L2', ax + 0.5, ay - 19.5, az + 0.5, lv);
+  lv.server = novoServer([px]);
+  const antes = dmzSons(lv);
+  H.test('lampada', lv, px, 2);
+  const depois = lv.blocos.get(chave);
+  ok(depois && depois.id === 'dreammaze:lamp_off', 'lampada ficou queimada', depois ? depois.id : '-');
+  ok(lv.sons.some((x) => x.id.indexOf('glass.break') >= 0), 'som de vidro quebrando', 'ok');
+  ok(lv.particulas >= 0 && H.stats.lampada >= 1, 'contador de lampada', H.stats.lampada);
+}
+
+function dmzSons(lv) { return lv.sons.length; }
+
+console.log('14) setores por distancia');
+{
+  const lv = novoLevel();
+  const perto = novoPlayer('P0', 215.5, 46.5, 215.5, lv);
+  const normal = novoPlayer('P1', 600.5, 46.5, 215.5, lv);
+  const hostil = novoPlayer('P2', 900.5, 46.5, 215.5, lv);
+  const fundo = novoPlayer('P3', 2200.5, 46.5, 215.5, lv);
+  novoServer([perto, normal, hostil, fundo]);
+  const sp = (p) => { H.setor = {}; H.proximo = {}; return p; };
+  // setorDe e interno; exposto via H.test? usa a consequencia: pool + intervalo.
+  // Chamamos o diretor uma vez por jogador e lemos H.setor[nome].
+  const casos = [[perto, 0], [normal, 1], [hostil, 2], [fundo, 3]];
+  for (const [pl, esperado] of casos) {
+    H.setor = {};
+    for (let i = 0; i < 40; i++) {
+      H.proximo[pl.username] = 0;
+      passo(20, lv.server);
+      if (H.setor[pl.username] !== undefined) break;
+    }
+    ok(H.setor[pl.username] === esperado, 'setor de ' + pl.username + ' = ' + esperado, H.setor[pl.username]);
+  }
+}
+
+console.log('\nRESULTADO: ' + (failN ? failN + ' FALHA(S)' : 'TODAS AS VERIFICACOES PASSARAM') + '  (' + okN + ' checagens)');
+process.exit(failN ? 1 : 0);

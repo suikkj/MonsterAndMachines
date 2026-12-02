@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+// test_v4.js — andar 5 (corredor de 1 bloco), andar 6 (caverna + carvalhos),
+//              dimensao escura e com ciclo de dia/noite.
+'use strict';
+const fs = require('fs');
+
+const registry = {
+  'minecraft:air': { air: true },
+  'minecraft:stone_bricks': { air: false },
+  'minecraft:cracked_stone_bricks': { air: false },
+  'minecraft:mossy_stone_bricks': { air: false },
+  'minecraft:nether_bricks': { air: false },
+  'minecraft:stone_brick_slab': { air: false },
+  'minecraft:moss_block': { air: false },
+  'minecraft:barrier': { air: false },
+  'minecraft:ladder': { air: false },
+  'minecraft:bookshelf': { air: false },
+  'minecraft:smooth_quartz': { air: false },
+  'minecraft:deepslate_bricks': { air: false },
+  'minecraft:cracked_deepslate_bricks': { air: false },
+  'minecraft:oak_planks': { air: false },
+  'minecraft:spruce_planks': { air: false },
+  'minecraft:stone': { air: false },
+  'minecraft:andesite': { air: false },
+  'minecraft:calcite': { air: false },
+  'minecraft:tuff': { air: false },
+  'minecraft:gravel': { air: false },
+  'minecraft:coal_ore': { air: false },
+  'minecraft:iron_ore': { air: false },
+  'minecraft:oak_log': { air: false },
+  'minecraft:oak_leaves': { air: false },
+};
+for (const r of JSON.parse(fs.readFileSync(__dirname + '/rooms_data.json', 'utf8'))) {
+  for (const id of r.palette) { const b = id.split('[')[0]; if (!registry[b]) registry[b] = { air: b === 'minecraft:air' }; }
+}
+const stateCache = {};
+function makeState(id) {
+  return { id, isAir() { return !!registry[id].air; }, getBlock() { return { id }; }, defaultBlockState() { return this; } };
+}
+class FakePos { constructor(x, y, z) { this.x = x | 0; this.y = y | 0; this.z = z | 0; } }
+const loaded = {};
+function loadClass(name) {
+  if (loaded[name]) return loaded[name];
+  let cls;
+  if (name === 'net.minecraft.core.BlockPos') cls = FakePos;
+  else if (name === 'net.minecraft.resources.ResourceLocation') cls = { parse: (s) => s };
+  else if (name === 'net.minecraft.resources.ResourceKey') cls = { create: (r, i) => ({ r, i }) };
+  else if (name === 'net.minecraft.core.registries.Registries') cls = { LOOT_TABLE: 'lt' };
+  else if (name === 'net.minecraft.core.registries.BuiltInRegistries') {
+    cls = {
+      BLOCK: {
+        get(id) { if (!registry[id]) throw new Error('?'); if (!stateCache[id]) stateCache[id] = makeState(id); return { defaultBlockState: () => stateCache[id] }; },
+        getKey(b) { return b.id; },
+      },
+      ITEM: { getKey(i) { return i.id; } },
+    };
+  } else cls = { __class: name };
+  loaded[name] = cls;
+  return cls;
+}
+global.Java = { loadClass };
+global.NativeEvents = { onEvent() {} };
+global.ServerEvents = { loaded() {}, tick() {}, commandRegistry() {} };
+global.Text = { literal: (s) => ({ text: s, s }) };
+global.console = console;
+global.dreammaze = {};
+require('vm').runInThisContext(fs.readFileSync(process.argv[2] || 'dreammaze.js', 'utf8'), { filename: 'dreammaze.js' });
+const DMZ = global.dreammaze, A = DMZ.api, C = DMZ.cfg;
+const CELLP = C.cellp, PLATE = C.plate, FPITCH = C.fpitch, TILE = C.tile, WALLH = C.wallH;
+
+let fails = 0, checks = 0;
+function ok(cond, label, extra) {
+  checks++;
+  if (!cond) { fails++; console.log('  FALHA  ' + label + (extra ? '  [' + extra + ']' : '')); }
+  else console.log('  OK     ' + label + (extra ? '  [' + extra + ']' : ''));
+}
+function novoLevel() {
+  const blocks = new Map();
+  return {
+    dimension: 'ResourceKey[minecraft:dimension / dreammaze:dreammaze]',
+    blocks,
+    setBlock(p, s) { blocks.set(p.x + ',' + p.y + ',' + p.z, s.id); return true; },
+    getBlockState(p) { const id = blocks.get(p.x + ',' + p.y + ',' + p.z); return id ? makeState(id) : stateCache['minecraft:air']; },
+    getServer() { return { runCommandSilent() { return 1; } }; },
+    getBlockEntity(p) { return null; },
+  };
+}
+
+console.log('=== andares 5 e 6 + dimensao escura ===\n');
+
+// ------------------------------------------------------ 1. andar 5 estreito
+console.log('1) andar 5: corredor de 1 bloco, tudo spruce_planks');
+{
+  const lv = novoLevel();
+  // 4 chunks (2x2) para poder medir a area de 32x32 inteira
+  for (let cx = 0; cx < 2; cx++) for (let cz = 0; cz < 2; cz++) A.buildFloor(lv, cx, cz, 4);
+  const yChao = 4 * FPITCH + 1;
+  const yParede = 4 * FPITCH + PLATE + 3;
+
+  // material
+  const mats = new Set();
+  for (const [k, id] of lv.blocks) {
+    const p = k.split(',').map(Number);
+    if (p[1] === yParede) mats.add(id);
+  }
+  ok(mats.size === 1 && mats.has('minecraft:spruce_planks'), 'parede do andar 5 so spruce_planks',
+    [...mats].map((x) => x.split(':')[1]).join(' '));
+
+  // largura: em cada linha z, quantas colunas de ar na altura do peito
+  const yPeito = 4 * FPITCH + PLATE + 2;
+  const livre = (x, z) => {
+    const id = lv.blocks.get(x + ',' + yPeito + ',' + z);
+    return id === undefined || id === 'minecraft:air';
+  };
+  let air = 0, total = 0, quad = 0;
+  for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) { total++; if (livre(x, z)) air++; }
+  for (let z = 0; z < 31; z++) for (let x = 0; x < 31; x++) {
+    if (livre(x, z) && livre(x + 1, z) && livre(x, z + 1) && livre(x + 1, z + 1)) quad++;
+  }
+  ok(air / total > 0.40 && air / total < 0.60, 'andar 5: malha 1x1 (metade corredor, metade parede)', (100 * air / total).toFixed(1) + '% de ar');
+  ok(quad <= 8, 'sem area aberta 2x2 (fora dos pocos de escada)', quad + ' quadrados 2x2');
+
+  // o eixo da celula e caminhavel: celula (1,1) centro local 6 -> x=18,z=18
+  const eixo = lv.blocks.get(18 + ',' + yPeito + ',' + 18);
+  ok(eixo === undefined || eixo === 'minecraft:air', 'eixo da celula e caminhavel');
+
+  // poco de escada tem de ser alcancavel: 3x3 aberto + braco ate o eixo
+  {
+    const sc = A.stairCells(0, 0, 4);
+    let okPoco = 0;
+    for (const [ci, cj] of sc) {
+      const ox = ci * CELLP, oz = cj * CELLP;
+      const yP = 4 * FPITCH + PLATE + 2;
+      const livreP = (x, z) => {
+        const id = lv.blocks.get(x + ',' + yP + ',' + z);
+        return id === undefined || id === 'minecraft:air';
+      };
+      let aberto = 0;
+      for (let a = 1; a <= 3; a++) for (let b = 1; b <= 3; b++) if (livreP(ox + a, oz + b)) aberto++;
+      // braco: (az=2, ax 4..6) e (ax=6, az 2..5) ate o centro
+      let braco = true;
+      for (let a = 4; a <= 6; a++) if (!livreP(ox + a, oz + 2)) braco = false;
+      for (let b = 3; b <= 5; b++) if (!livreP(ox + 6, oz + b)) braco = false;
+      if (aberto >= 8 && braco && livreP(ox + 6, oz + 6)) okPoco++;
+    }
+    ok(sc.length > 0 && okPoco === sc.length, 'todo poco do andar 5 e alcancavel',
+      okPoco + '/' + sc.length);
+  }
+
+  // parede de borda fechada continua macica: (12,*,12) e canto
+  const no = lv.blocks.get(12 + ',' + yPeito + ',' + 12);
+  const canto = lv.blocks.get(13 + ',' + yPeito + ',' + 13);
+  ok((no === undefined || no === 'minecraft:air') && canto === 'minecraft:spruce_planks',
+    'no (par,par) e corredor, canto (impar,impar) e macico');
+}
+
+// ------------------------------------------- 2. andar 6: caverna + arvores
+console.log('\n2) andar 6: caverna com minerios e carvalhos');
+{
+  const lv = novoLevel();
+  let n = 0;
+  for (let cx = 0; cx < 6; cx++) for (let cz = 0; cz < 6; cz++) { A.buildFloor(lv, cx, cz, 5); n++; }
+  const mats = new Set();
+  let log = 0, folha = 0;
+  for (const [, id] of lv.blocks) {
+    if (id === 'minecraft:oak_log') log++;
+    else if (id === 'minecraft:oak_leaves') folha++;
+    mats.add(id);
+  }
+  ok(mats.has('minecraft:stone') && mats.has('minecraft:andesite') && mats.has('minecraft:calcite') && mats.has('minecraft:tuff'),
+    'pedra/andesito/calcite/tufo na caverna');
+  ok(mats.has('minecraft:coal_ore') || mats.has('minecraft:iron_ore'), 'minerios na parede');
+  ok(log > 0 && folha > 0, 'carvalhos plantados', log + ' troncos, ' + folha + ' folhas');
+  ok(!A.structMats['minecraft:oak_log'] && !A.structMats['minecraft:oak_leaves'],
+    'tronco/folha NAO sao material protegido (quebraveis)');
+  ok(!!A.structMats['minecraft:stone'] && !!A.structMats['minecraft:andesite'],
+    'parede de caverna continua protegida');
+  ok(!A.structMats['minecraft:spruce_planks'] ? false : true, 'spruce_planks protegido (andar 5)');
+}
+
+// ---------------------------------------------- 3. dimensao escura/clima
+console.log('\n3) dimensao: escura, com ciclo de dia/noite e sem mob');
+{
+  const dt = JSON.parse(fs.readFileSync(__dirname + '/out/data/dreammaze/dimension_type/dreammaze.json', 'utf8'));
+  ok(dt.ambient_light === 0.0, 'ambient_light = 0 (escuro de verdade)', 'valor=' + dt.ambient_light);
+  ok(dt.natural === true, 'natural = true (tempo corre)');
+  ok(dt.has_skylight === true, 'ceu visivel (skylight)');
+  ok(dt.fixed_time === undefined, 'sem fixed_time -> ciclo dia/noite');
+  const bio = JSON.parse(fs.readFileSync(__dirname + '/out/data/dreammaze/worldgen/biome/dreammaze.json', 'utf8'));
+  const total = Object.values(bio.spawners || {}).reduce((a, b) => a + b.length, 0);
+  ok(total === 0, 'bioma sem nenhum spawner', total + ' entradas');
+}
+
+// ------------------------------------------------- 4. baus por andar -----
+console.log('4) baus de loot espalhados por andar');
+{
+  const temas = { andar1: 'farmersdelight:tomato', andar2: 'minecraft:book', andar3: 'minecraft:glass_bottle',
+                  andar4: 'minecraft:sculk_vein', andar6: 'minecraft:raw_iron' };
+  for (const [nome, itemEsperado] of Object.entries(temas)) {
+    const p = __dirname + '/out/data/dreammaze/loot_table/chests/' + nome + '.json';
+    let d = null;
+    try { d = JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { }
+    const nomes = d ? d.pools[0].entries.map((e) => e.name) : [];
+    ok(!!d && nomes.indexOf(itemEsperado) >= 0, 'tabela ' + nome + ' existe e tem ' + itemEsperado.split(':')[1], nomes.length + ' itens');
+  }
+  // baus realmente colados em becos sem saida do andar 1
+  const lv = novoLevel();
+  const cmds = [];
+  lv.getServer = () => ({ runCommandSilent(c) { cmds.push(c); } });
+  for (let cx = 0; cx < 8; cx++) for (let cz = 0; cz < 8; cz++) A.buildFloor(lv, cx, cz, 0);
+  let chests = 0;
+  for (const [, id] of lv.blocks) if (id === 'minecraft:chest') chests++;
+  ok(chests > 0, 'baus colados nos becos do andar 1', chests + ' baus em 64 chunks');
+  // andar 5 (madeira) nao recebe bau
+  const lv2 = novoLevel();
+  for (let cx = 0; cx < 3; cx++) for (let cz = 0; cz < 3; cz++) A.buildFloor(lv2, cx, cz, 4);
+  let c5 = 0;
+  for (const [, id] of lv2.blocks) if (id === 'minecraft:chest') c5++;
+  ok(c5 === 0, 'andar 5 sem bau', c5 + ' baus');
+}
+
+console.log('\n' + (fails === 0 ? 'RESULTADO: TODAS AS VERIFICACOES PASSARAM' : 'RESULTADO: ' + fails + ' FALHA(S)') + '  (' + checks + ' checagens)');
+process.exit(fails === 0 ? 0 : 1);

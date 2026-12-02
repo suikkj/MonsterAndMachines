@@ -1,0 +1,57 @@
+DreamMaze - construcao de dados
+fonte: C:/Users/lucas/Desktop/LaburintoMerlin.schem
+schem: 514 x 22 x 415 (x,y,z)  DataVersion=?
+paleta com 227 estados
+altura do schematic: 22   topo solido em y=21
+piso no arquivo: y=0 (dirt) + y=1 (grass/stone) -> parede comeca em y=1
+ALTURA DA PAREDE ACIMA DO PISO = 20 blocos
+bbox do labirinto: x0=104 z0=5  (41.0 x 41.0 unidades)
+arestas ambiguas (nao 0%/100% de parede): 0
+
+== grafo original ==
+celulas: 400   arestas abertas: 400   becos sem saida: 47   isoladas: 0
+celulas alcancaveis de (0,0): 400/400
+arestas internas abertas: 399 (arvore = 399)  portas na parede externa: 1
+e arvore (labirinto perfeito): True  -> loops = 0
+
+== depois do braid + emendas ==
+arestas extras de braid: 45
+portas de emenda: oeste/leste nas linhas [4, 7, 10, 13, 16] ; norte/sul nas colunas [2, 5, 8, 11, 14, 17]
+celulas: 400   arestas abertas: 456   loops: 57
+becos sem saida: 0   celulas de grau 0: 0   grau minimo: 2
+alcancaveis: 400/400  OK
+rot 0: parede 46.5%  arestas 456  becos 0  grau min 2  conectado True
+rot 1: parede 46.5%  arestas 456  becos 0  grau min 2  conectado True
+rot 2: parede 46.5%  arestas 456  becos 0  grau min 2  conectado True
+rot 3: parede 46.5%  arestas 456  becos 0  grau min 2  conectado True
+
+== verificacao a nivel de bloco (3x3 tiles emendados) ==
+rot 0: blocos livres 770400  alcancados 770400  componente unica: OK
+rot 1: blocos livres 770400  alcancados 770400  componente unica: OK
+rot 2: blocos livres 770400  alcancados 770400  componente unica: OK
+rot 3: blocos livres 770400  alcancados 770400  componente unica: OK
+
+== escadas (ligam os 10 andares) ==
+colunas verificadas abertas nas 4 rotacoes: [[115, 115], [315, 115], [115, 315], [315, 315]]
+ladder em (x,z) + pilar de apoio em (x,z-1); lajes furadas em y=22k e 22k+1
+
+== geometria vertical ==
+parede acima do piso : 20
+laje (stone+moss)    : 2
+passo por andar      : 22
+andares              : 10
+ultimo bloco usado   : barreira em y=220 (paredes do andar 10 terminam em 219)
+ALTURA DA DIMENSAO   : 224  (multiplo de 16, min_y=0)
+altura util ocupada  : 220 de 224 blocos -> 98.2% preenchido
+
+== custo de geracao ==
+colunas de parede por tile: 74400 (46.5%)
+colunas visiveis (casca): 15630 (21.0% das paredes)
+por chunk: 25.0 colunas -> 500 blocos/andar -> 5001 blocos (10 andares, parede oca)
+por chunk com parede macica: 23808 blocos
+
+escrito: dreammaze.js (97559 bytes)
+escrito: data/dreammaze/{dimension,dimension_type,worldgen/biome}
+escrito: data/dreammaze/loot_table/chests/biblioteca.json
+escrito: data/dreammaze/loot_table/chests/{andar1..andar6}.json
+lajes do gerador: 221 blocos ate y=220 (altura da dimensao 224)
