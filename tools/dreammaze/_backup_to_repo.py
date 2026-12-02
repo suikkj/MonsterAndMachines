@@ -3,7 +3,7 @@ import os
 import shutil
 
 SRC = r"C:\Users\lucas\Desktop\Kubejs Server\_tools\dreammaze"
-REPO = r"C:\Users\lucas\AppData\Local\hermes\cache\scratch\mm-backup"
+REPO = os.environ.get("MM_REPO") or r"C:/Users/lucas/AppData/Local/hermes/cache/scratch/mm-backup"
 SERVER = r"\\100.94.47.19\minecraft\f4ad73b0-0f2c-4580-8890-eff0e929a282\kubejs"
 
 IGNORAR = {
