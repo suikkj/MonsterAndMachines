@@ -228,6 +228,7 @@
   DMZ.roomCache = DMZ.roomCache || {}
   DMZ.roomN = DMZ.roomN | 0
   DMZ.anims = DMZ.anims || []
+  DMZ.paintQ = DMZ.paintQ || []
   DMZ.roomsPlaced = DMZ.roomsPlaced || {}
   DMZ.placed = DMZ.placed || {}
   DMZ.placedN = DMZ.placedN | 0
@@ -855,11 +856,10 @@
           if (!isAirAt(level, x, y, z)) continue          // tem movel/parede na frente
           if (isAirAt(level, wx, y, wz)) continue          // precisa de parede atras
           var v = PAINT_VARIANTS[hash3(x, y, z, 0x9A17) % PAINT_VARIANTS.length]
-          try {
-            srv.runCommandSilent('summon minecraft:painting ' + (x + 0.5) + ' ' + y + ' ' + (z + 0.5) +
-              ' {variant:"minecraft:' + v + '",facing:' + face + 'b}')
-            n++
-          } catch (ep) { }
+          // NAO summona aqui: durante a geracao do chunk a entidade se perde e,
+          // sem `execute in`, o comando cai no overworld. Enfileira e o tick cria.
+          DMZ.paintQ.push([x, y, z, v, face])
+          n++
         }
       }
     }
@@ -945,9 +945,9 @@
         var c = cellOf(x, z)
         var dg = degreeOf(bits, c[0], c[1])
         var h = hash3(x, 5, z, 0xC4E5)
-        // beco sem saida sempre tem chance; curva (grau 2) so 1 em 4
-        if (dg > 2) continue
-        if (dg === 2 && h % 4 !== 0) continue
+        // so beco sem saida, e so metade deles: bau tem que ser achado, nao tropeco
+        if (dg !== 1) continue
+        if (h % 2 !== 0) continue
         if (isStairCore(x, z, f, Math.floor(cx / TILE_CHUNKS), Math.floor(cz / TILE_CHUNKS))) continue
         level.setBlock(new BP(x, y0, z), CHEST_STATE, 2)
         attachLoot(level, x, y0, z, tab)
@@ -1192,6 +1192,22 @@
   }
 
   // avanca as animacoes; roda TODO tick, mesmo com as paredes desligadas
+  // pinturas do museu: cria no tick, com a dimensao explicita e o chunk carregado
+  function drainPaintings(server) {
+    if (!DMZ.paintQ || !DMZ.paintQ.length) return 0
+    var n = 0
+    var q
+    while (DMZ.paintQ.length && n < 8) {
+      q = DMZ.paintQ.shift()
+      try {
+        server.runCommandSilent('execute in ' + DIM_ID + ' positioned ' + (q[0] + 0.5) + ' ' + q[1] + ' ' + (q[2] + 0.5) +
+          ' run summon minecraft:painting ~ ~ ~ {variant:"minecraft:' + q[3] + '",facing:' + q[4] + 'b}')
+      } catch (e) { DMZ.stats.err++ }
+      n++
+    }
+    return n
+  }
+
   function stepAnims() {
     if (!DMZ.anims.length) return
     var keep = []
@@ -1973,6 +1989,7 @@
     pasteRoom: pasteRoom,
     attachLoot: attachLoot,
     paintMuseum: paintMuseum,
+    drainPaintings: drainPaintings,
     buildTrees: buildTrees,
     buildChests: buildChests,
     buildLamps: buildLamps,
@@ -2088,6 +2105,7 @@
       if (tc % 20 === 0) scanAround(server)
       if (DMZ.queueN > 0 && !stalled) drainQueue(server)
       try { stepAnims() } catch (ea) { DMZ.stats.err++ }
+      try { drainPaintings(server) } catch (ep) { DMZ.stats.err++ }
       try { stepRemodel(server) } catch (er) { DMZ.stats.err++ }
       if (tc % 40 === 0 && !stalled) { try { guardFire(server) } catch (ef) { DMZ.stats.err++ } }
 

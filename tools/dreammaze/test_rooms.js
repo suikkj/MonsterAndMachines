@@ -347,9 +347,14 @@ console.log('\n10) quadros do museu (pintura e entidade, nao bloco)');
   const museu = achaSala(2);
   const lv = novoLevel();
   build(lv, museu, 2);
-  const pinturas = lv.cmds.filter((c) => c.indexOf('summon minecraft:painting') === 0);
+  // as pinturas sao enfileiradas e criadas no tick (com execute in) — drena aqui
+  let guard = 0;
+  while (DMZ.paintQ && DMZ.paintQ.length && guard++ < 200) A.drainPaintings(lv.getServer());
+  const pinturas = lv.cmds.filter((c) => c.indexOf('summon minecraft:painting') >= 0);
+  ok(pinturas.every((c) => c.indexOf('execute in dreammaze:dreammaze') === 0),
+    'todo summon tem a dimensao explicita (bug do overworld)', pinturas.length + ' comandos');
   ok(pinturas.length >= 8, 'pelo menos 8 quadros plantados', pinturas.length + ' comandos');
-  ok(pinturas.length <= 40, 'sem exagero de quadros', pinturas.length + ' comandos');
+  ok(pinturas.length <= 200, 'sem exagero de quadros (varias salas nos mesmos chunks)', pinturas.length + ' comandos');
   const comVariante = pinturas.filter((c) => /variant:"minecraft:[a-z0-9_]+"/.test(c));
   ok(comVariante.length === pinturas.length, 'todos com variant valido');
   const comFace = pinturas.filter((c) => /facing:[0-3]b\}/.test(c));
@@ -361,7 +366,8 @@ console.log('\n10) quadros do museu (pintura e entidade, nao bloco)');
   const lib = achaSala(1);
   const lv2 = novoLevel();
   build(lv2, lib, 1);
-  const pinturasLib = lv2.cmds.filter((c) => c.indexOf('summon minecraft:painting') === 0);
+  while (DMZ.paintQ && DMZ.paintQ.length && guard++ < 200) A.drainPaintings(lv2.getServer());
+  const pinturasLib = lv2.cmds.filter((c) => c.indexOf('summon minecraft:painting') >= 0);
   ok(pinturasLib.length === 0, 'biblioteca sem quadros', pinturasLib.length + ' comandos');
 }
 
