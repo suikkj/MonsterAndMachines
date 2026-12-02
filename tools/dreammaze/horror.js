@@ -26,6 +26,7 @@
     cd: {},
     dormindo: {},
     chunk: {},
+    proxFalsa: 0,
     setor: {},
     visitas: {},
     proximo: {},
@@ -453,6 +454,8 @@
 
   // --------------------------------------------- 7c. expedicao falsa --------
   var NICKS = ['Kali', 'Oribela', 'Carlito', 'Roselynne', 'Desi']
+  var FALSA_MIN = 9600        // 8 min
+  var FALSA_MAX = 21600       // 18 min
   var ENTROU = 'ingressou na expedi\u00e7\u00e3o'
   var SAIU = 'desertou a expedi\u00e7\u00e3o'
 
@@ -593,7 +596,7 @@
   }
 
   function poolDe(f, setor) {
-    var pool = ['foot', 'foot', 'amb', 'amb', 'falsa']
+    var pool = ['foot', 'foot', 'amb', 'amb']
     if (f === 0) { pool.push('kids', 'foot', 'separar'); }
     if (f === 1) { pool.push('heart', 'repaint', 'repaint', 'kids', 'amb'); }
     if (f === 2) { pool.push('janela', 'cego', 'repaint', 'heart', 'separar'); }
@@ -654,6 +657,18 @@
       var ev = pool[Math.floor(Math.random() * pool.length)]
       try { susto(ev, l, p, f) } catch (e) { console.error('[Horror] ' + ev + ': ' + e) }
     }
+    // expedicao falsa: evento GLOBAL de chat, entao tem timer proprio longo
+    if (H.proxFalsa === 0) {
+      H.proxFalsa = H.t + 2400 + Math.floor(Math.random() * 4800)      // 2-6 min
+    } else if (H.t >= H.proxFalsa) {
+      H.proxFalsa = H.t + FALSA_MIN + Math.floor(Math.random() * (FALSA_MAX - FALSA_MIN))
+      var lvF = null
+      for (i = 0; i < ps.length; i++) {
+        if (ps[i] && isDream(ps[i].level)) { lvF = ps[i].level; break }
+      }
+      if (lvF) entradaFalsa(lvF)
+    }
+
     // parede entre dois jogadores: chance pequena, checagem propria
     if (H.t % 60 === 0 && Math.random() < 0.35) {
       var i3
