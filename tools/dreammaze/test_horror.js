@@ -137,9 +137,10 @@ console.log('\n2) passos atras do jogador');
   const lv = novoLevel();
   const p = novoPlayer('Lucas', 100.5, 46.5, 100.5, lv);
   const srv = novoServer([p]);
-  H.on = true;
+  H.on = false;                    // so os jobs deste evento, sem o diretor no meio
   H.test('foot', lv, p, 2);
   passo(40, srv);
+  H.on = true;
   const passos = lv.sons.filter((s) => s.id.indexOf('step') >= 0);
   ok(passos.length === 4, 'quatro passos disparados', passos.length + ' sons');
   ok(passos.length ? passos[0].z > p.z : false, 'passo atras (z maior)', passos.length ? 'z=' + passos[0].z.toFixed(1) + ' / jogador ' + p.z : '-');
@@ -226,7 +227,7 @@ console.log('\n6) tocha apaga sozinha');
   let agendou = 0;
   for (let i = 0; i < 60 && !agendou; i++) { for (const fn of placeFns) fn(ev); if (H.jobs.length) agendou = 1; }
   ok(agendou === 1, 'tocha agendada para apagar', H.jobs.length + ' jobs');
-  passo(400, srv);
+  passo(800, srv);          // o apagamento agora leva 10-30 s
   const st = lv.blocos.get(k);
   ok(!st || st.isAir(), 'tocha virou ar', st ? st.id : 'sem bloco');
   ok(lv.sons.some((s2) => s2.id.indexOf('extinguish') >= 0), 'som de extincao', 'ok');
@@ -433,6 +434,31 @@ console.log('15) frequencia da expedicao falsa');
   for (let k = 0; k < 400; k++) { H.proximo['F1'] = 0; passo(20, srv); }
   ok(H.stats.falsa === antes, 'nao repete dentro de 8 min', 'falsa=' + H.stats.falsa + ' (antes ' + antes + ')');
   ok(H.stats.foot > 0 || H.stats.kids >= 0, 'outros eventos continuam normalmente', 'foot=' + H.stats.foot);
+}
+
+console.log('16) cadencia geral (sem spam)');
+{
+  const lv = novoLevel();
+  const p = novoPlayer('CAD', 500.5, 46.5, 500.5, lv);     // setor 1
+  const srv = novoServer([p]);
+  lv.server = srv;
+  H.on = true; H.proxGlobal = 0; H.proximo = {}; H.cd = {}; H.setor = {};
+  H.stats.eventos = 0;
+  passo(24000, srv);                                        // 20 minutos
+  const ev = H.stats.eventos;
+  ok(ev >= 3 && ev <= 16, 'eventos em 20 min: 3 a 16', ev + ' eventos (~1 a cada ' + Math.round(1200 / Math.max(ev, 1)) + ' s)');
+
+  // tres jogadores: o gate global impede triplicar
+  const l2 = novoLevel();
+  const a = novoPlayer('A2', 500.5, 46.5, 500.5, l2);
+  const b = novoPlayer('B2', 506.5, 46.5, 500.5, l2);
+  const c = novoPlayer('C2', 512.5, 46.5, 500.5, l2);
+  const srv2 = novoServer([a, b, c]);
+  l2.server = srv2;
+  H.proxGlobal = 0; H.proximo = {}; H.cd = {}; H.setor = {}; H.stats.eventos = 0;
+  passo(24000, srv2);
+  ok(H.stats.eventos <= 30, 'tres jogadores nao triplicam', H.stats.eventos + ' eventos em 20 min');
+  ok(H.stats.eventos > ev, 'ainda assim cada um recebe algo', ev + ' -> ' + H.stats.eventos);
 }
 
 console.log('\nRESULTADO: ' + (failN ? failN + ' FALHA(S)' : 'TODAS AS VERIFICACOES PASSARAM') + '  (' + okN + ' checagens)');

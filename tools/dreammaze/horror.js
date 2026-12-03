@@ -30,7 +30,7 @@
     setor: {},
     visitas: {},
     proximo: {},
-    stats: { foot: 0, torch: 0, collapse: 0, seal: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
+    stats: { foot: 0, torch: 0, collapse: 0, seal: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
   }
   DMZ.horror = H
 
@@ -114,7 +114,7 @@
 
   // -------------------------------------------------- 2. tocha que apaga -----
   function agendarApagarTocha(l, x, y, z, quem) {
-    var espera = 80 + Math.floor(Math.random() * 220)
+    var espera = 200 + Math.floor(Math.random() * 400)      // 10-30 s
     later(espera, function () {
       if (!solido(l, x, y, z)) return
       var st = bst(l, x, y, z)
@@ -258,7 +258,7 @@
     return true
   }
 
-  function tentaSelar(l, f) {
+  function tentaSelar(l, f, forcar) {
     var s = srv(l)
     if (!s) return false
     var ps = players(s)
@@ -269,8 +269,10 @@
         if (!isDream(a.level) || !isDream(b.level)) continue
         d = a.distanceToSqr(b)
         if (d > 196 || d < 9) continue                     // entre 3 e 14 blocos
-        if (!cdOk('seal_' + nome(a) + nome(b), 600)) continue
-        if (Math.random() > 0.8) continue                   // 20% por tentativa
+        if (!forcar) {
+          if (!cdOk('seal_' + nome(a) + nome(b), SLEAR_GAP)) continue
+          if (Math.random() > 0.15) continue                // 15% por tentativa
+        }
         if (selarEntre(l, a, b, f)) return true
       }
     }
@@ -448,7 +450,7 @@
     H.visitas[k] = n + 1
     if (n === 0) return                       // primeira vez: nada
     if (Math.random() * 100 >= VISITA_CHANCE) return
-    if (!cdOk('placa_' + nm, 1200)) return
+    if (!cdOk('placa_' + nm, PLACA_GAP)) return
     placa(l, p)
   }
 
@@ -456,6 +458,15 @@
   var NICKS = ['Kali', 'Oribela', 'Carlito', 'Roselynne', 'Desi']
   var FALSA_MIN = 9600        // 8 min
   var FALSA_MAX = 21600       // 18 min
+  // 20 ticks = 1 s
+  var EV_MIN = 1800           // 90 s entre eventos de um mesmo jogador
+  var EV_MAX = 4200           // 210 s
+  var GAP_GLOBAL = 900        // 45 s entre QUALQUER evento, no servidor todo
+  var SLEAR_GAP = 6000        // 5 min por par de jogadores
+  var REFAZ_GAP = 9600        // 8 min
+  var REPAINT_GAP = 6000      // 5 min
+  var PLACA_GAP = 14400       // 12 min
+  var TOCHA_GAP = 1200        // 1 tocha por minuto no maximo
   var ENTROU = 'ingressou na expedi\u00e7\u00e3o'
   var SAIU = 'desertou a expedi\u00e7\u00e3o'
 
@@ -504,6 +515,7 @@
 
   // ------------------------------------------------------- 8. sustos leves ---
   function susto(nomeEv, l, p, f) {
+    H.stats.eventos++
     if (nomeEv === 'foot') { passoAtras(l, p); return }
     if (nomeEv === 'amb') {
       snd(l, p.x + (Math.random() - 0.5) * 26, p.y, p.z + (Math.random() - 0.5) * 26, 'minecraft:ambient.cave', 0.7, 0.9)
@@ -555,7 +567,7 @@
         r = rooms[i2]
         if (!r || r.id !== 'museu') continue
         if (!A.inRoom(rooms, Math.floor(p.x), Math.floor(p.z))) continue
-        if (!cdOk('repaint_' + nome(p), 400)) return
+        if (!cdOk('repaint_' + nome(p), REPAINT_GAP)) return
         var q = repintarMuseu(l, r, f)
         if (q > 0) snd(l, p.x, p.y, p.z, 'minecraft:block.wood.break', 0.4, 0.6)
         return
@@ -569,7 +581,7 @@
     if (nomeEv === 'falsa') { entradaFalsa(l); return }
     if (nomeEv === 'separar') { separarPorAndar(l, p, f); return }
     if (nomeEv === 'refaz') {
-      if (!cdOk('refaz_' + nome(p), 900)) return
+      if (!cdOk('refaz_' + nome(p), REFAZ_GAP)) return
       var n = A.remodelAt(p, 4)
       H.stats.refaz++
       if (n > 0) {
@@ -645,14 +657,17 @@
       try { visitaChunk(l, p) } catch (e) { console.error('[Horror] placa: ' + e) }
       var prox = H.proximo[nm] || 0
       if (H.t < prox) continue
-      var base = 500 + Math.floor(Math.random() * 700)   // 25-60 s
+      // sem spam: 1.5-3.5 min por jogador, e nunca dois eventos em 45 s no servidor
+      var base = EV_MIN + Math.floor(Math.random() * (EV_MAX - EV_MIN))
       var setorAgora = H.setor[nm] || 0
-      if (setorAgora === 0) base = Math.floor(base * 1.7)
-      if (setorAgora === 2) base = Math.floor(base * 0.75)
-      if (setorAgora === 3) base = Math.floor(base * 0.55)
+      if (setorAgora === 0) base = Math.floor(base * 1.5)
+      if (setorAgora === 2) base = Math.floor(base * 0.85)
+      if (setorAgora === 3) base = Math.floor(base * 0.7)
       H.proximo[nm] = H.t + base
       var setor = setorDe(p)
       H.setor[nm] = setor
+      if (H.t < (H.proxGlobal || 0)) { H.proximo[nm] = H.t + 200; continue }
+      H.proxGlobal = H.t + GAP_GLOBAL
       var pool = poolDe(f, setor)
       var ev = pool[Math.floor(Math.random() * pool.length)]
       try { susto(ev, l, p, f) } catch (e) { console.error('[Horror] ' + ev + ': ' + e) }
@@ -670,7 +685,7 @@
     }
 
     // parede entre dois jogadores: chance pequena, checagem propria
-    if (H.t % 60 === 0 && Math.random() < 0.35) {
+    if (H.t % 120 === 0 && Math.random() < 0.25) {      // a cada 2 min, 1 em 4
       var i3
       for (i3 = 0; i3 < ps.length; i3++) {
         if (!ps[i3] || !isDream(ps[i3].level)) continue
@@ -707,7 +722,7 @@
     msg(ctx, '§7passos §f' + s.foot + ' §7tocha §f' + s.torch + ' §7desaba §f' + s.collapse +
       ' §7selar §f' + s.seal + ' §7sono §f' + s.sleep + ' §7quadros §f' + s.repaint +
       ' §7andar4 §f' + s.react4)
-    msg(ctx, '§7lampadas §f' + s.lampada + ' §7setor §f' + JSON.stringify(H.setor))
+    msg(ctx, '§7eventos §f' + s.eventos + ' §7lampadas §f' + s.lampada + ' §7setor §f' + JSON.stringify(H.setor))
     msg(ctx, '§7placas §f' + s.placa + ' §7expedicao falsa §f' + s.falsa + ' §7separar §f' + s.separar + ' §7refaz §f' + s.refaz)
     return 1
   }
@@ -720,7 +735,7 @@
     if (!isDream(l)) { msg(ctx, '§cVoce nao esta no DreamMaze'); return 0 }
     var f = fOf(p.y)
     if (ev === 'selar') {
-      if (!tentaSelar(l, f)) { msg(ctx, '§7Sem par de jogadores perto (ou sem sorte)'); return 1 }
+      if (!tentaSelar(l, f, true)) { msg(ctx, '§7Sem par de jogadores perto (ou sem sorte)'); return 1 }
       msg(ctx, '§5Parede subiu entre os dois'); return 1
     }
     susto(ev, l, p, f)
@@ -768,7 +783,10 @@
       var id = ''
       try { id = String(st.getBlock().builtInRegistryHolder().key().location()) } catch (e) { return }
       if (id.indexOf('torch') < 0 && id.indexOf('lantern') < 0) return
-      if (Math.random() > 0.55) return
+      if (Math.random() > 0.25) return                          // 25% das tochas
+      var quem = null
+      try { quem = event.getEntity() } catch (e) { quem = null }
+      if (!cdOk('tocha_' + (quem ? nome(quem) : 'servidor'), TOCHA_GAP)) return
       var pos = event.getPos()
       agendarApagarTocha(l, pos.getX(), pos.getY(), pos.getZ(), null)
     } catch (e) { }
