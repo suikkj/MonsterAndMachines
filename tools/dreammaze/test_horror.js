@@ -192,28 +192,19 @@ console.log('\n4) parede que desaba');
   ok(srv.comandos.some((c) => c.indexOf('kill @e[type=minecraft:falling_block') >= 0), 'destroco limpo (kill)', 'ok');
 }
 
-console.log('\n5) parede entre dois jogadores');
+console.log('5) parede entre jogadores (DESATIVADA)');
 {
   const lv = novoLevel();
   const a = novoPlayer('A', 100.5, 46.5, 100.5, lv);
   const b = novoPlayer('B', 108.5, 46.5, 100.5, lv);
   const srv = novoServer([a, b]);
+  lv.server = srv;
   const antes = lv.blocos.size;
-  let feito = false;
-  for (let i = 0; i < 60 && !feito; i++) {
-    H.cd = {};
-    H.test('selar', lv, a, 2);
-    passo(4, srv);
-    if (lv.blocos.size > antes) feito = true;
-  }
-  ok(lv.blocos.size > antes, 'parede levantada entre os dois', (lv.blocos.size - antes) + ' blocos');
-  passo(40, srv);                      // drena os jobs da selagem anterior
-  const c = novoPlayer('C', 400.5, 46.5, 400.5, lv);
-  const srv2 = novoServer([a, c]);
-  const n0 = lv.blocos.size;
-  H.stats.seal = 0;
-  for (let i = 0; i < 20; i++) { H.cd = {}; H.test('selar', lv, a, 2); passo(4, srv2); }
-  ok(H.stats.seal === 0 && lv.blocos.size === n0, 'nao sela jogadores a 400 blocos', H.stats.seal + ' selagens');
+  H.test('selar', lv, a, 2);            // nome antigo: nao deve fazer nada
+  passo(600, srv);
+  ok(lv.blocos.size === antes, 'o evento nao coloca blocos', (lv.blocos.size - antes) + ' blocos');
+  ok(!('seal' in H.stats), 'estatistica seal removida', Object.keys(H.stats).length + ' chaves');
+  ok(typeof H.test === 'function', 'resto do diretor segue funcionando', 'ok');
 }
 
 console.log('\n6) tocha apaga sozinha');

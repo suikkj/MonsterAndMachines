@@ -30,7 +30,7 @@
     setor: {},
     visitas: {},
     proximo: {},
-    stats: { foot: 0, torch: 0, collapse: 0, seal: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
+    stats: { foot: 0, torch: 0, collapse: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
   }
   DMZ.horror = H
 
@@ -224,60 +224,8 @@
     return true
   }
 
-  // ------------------------------------- 5. dois jogadores: sobe a parede ----
-  function selarEntre(l, a, b, f) {
-    var mx = Math.floor((a.x + b.x) / 2)
-    var mz = Math.floor((a.z + b.z) / 2)
-    var corteEmX = Math.abs(b.x - a.x) > Math.abs(b.z - a.z)
-    var yb = f * CFG.fpitch + 2
-    var st = null
-    try { st = A.stateOfSpec(blocoDeFundo(f)) } catch (e) { st = null }
-    if (!st) return false
-    var cam = []
-    var a2, ly, x, z
-    for (a2 = -3; a2 <= 3; a2++) {
-      for (ly = 0; ly < 3; ly++) {
-        x = corteEmX ? mx : mx + a2
-        z = corteEmX ? mz + a2 : mz
-        if (solido(l, x, yb + ly, z)) continue
-        cam.push([x, yb + ly, z])
-      }
-    }
-    if (!cam.length) return false
-    var i
-    for (i = 0; i < cam.length; i++) {
-      (function (c) {
-        later(2 + Math.floor(i / 7) * 2, function () {
-          try { l.setBlock(new BP(c[0], c[1], c[2]), st, 3) } catch (e) { }
-          snd(l, c[0], c[1], c[2], 'minecraft:block.stone.place', 0.9, 0.55)
-        })
-      })(cam[i])
-    }
-    snd(l, mx, yb + 2, mz, 'minecraft:block.deepslate.place', 1.0, 0.4)
-    H.stats.seal++
-    return true
-  }
-
-  function tentaSelar(l, f, forcar) {
-    var s = srv(l)
-    if (!s) return false
-    var ps = players(s)
-    var i, j, a, b, d
-    for (i = 0; i < ps.length; i++) {
-      for (j = i + 1; j < ps.length; j++) {
-        a = ps[i]; b = ps[j]
-        if (!isDream(a.level) || !isDream(b.level)) continue
-        d = a.distanceToSqr(b)
-        if (d > 196 || d < 9) continue                     // entre 3 e 14 blocos
-        if (!forcar) {
-          if (!cdOk('seal_' + nome(a) + nome(b), SLEAR_GAP)) continue
-          if (Math.random() > 0.15) continue                // 15% por tentativa
-        }
-        if (selarEntre(l, a, b, f)) return true
-      }
-    }
-    return false
-  }
+  // (evento "parede entre dois jogadores" DESATIVADO: prendia gente e o cooldown
+  //  nao segurava. Se voltar um dia, a logica vivia aqui: selarEntre/tentaSelar.)
 
   // ------------------------------------------- 6. quadros que mudam (museu) --
   var PINTA = [
@@ -575,7 +523,6 @@
       return
     }
     if (nomeEv === 'desaba') { if (desabar(l, p, f)) snd(l, p.x, p.y, p.z, 'minecraft:entity.generic.explode', 0.5, 0.5); return }
-    if (nomeEv === 'selar') { tentaSelar(l, f); return }
     if (nomeEv === 'lampada') { lampadaEstoura(l, p, f); return }
     if (nomeEv === 'placa') { placa(l, p); return }
     if (nomeEv === 'falsa') { entradaFalsa(l); return }
@@ -684,14 +631,6 @@
       if (lvF) entradaFalsa(lvF)
     }
 
-    // parede entre dois jogadores: chance pequena, checagem propria
-    if (H.t % 120 === 0 && Math.random() < 0.25) {      // a cada 2 min, 1 em 4
-      var i3
-      for (i3 = 0; i3 < ps.length; i3++) {
-        if (!ps[i3] || !isDream(ps[i3].level)) continue
-        tentaSelar(ps[i3].level, fOf(ps[i3].y))
-      }
-    }
   }
 
   function rodaJobs() {
@@ -720,7 +659,7 @@
     var s = H.stats
     msg(ctx, '§5Horror §7| §f' + (H.on ? 'ligado' : 'desligado') + ' §7| t=' + H.t + ' jobs=' + H.jobs.length)
     msg(ctx, '§7passos §f' + s.foot + ' §7tocha §f' + s.torch + ' §7desaba §f' + s.collapse +
-      ' §7selar §f' + s.seal + ' §7sono §f' + s.sleep + ' §7quadros §f' + s.repaint +
+      ' §7sono §f' + s.sleep + ' §7quadros §f' + s.repaint +
       ' §7andar4 §f' + s.react4)
     msg(ctx, '§7eventos §f' + s.eventos + ' §7lampadas §f' + s.lampada + ' §7setor §f' + JSON.stringify(H.setor))
     msg(ctx, '§7placas §f' + s.placa + ' §7expedicao falsa §f' + s.falsa + ' §7separar §f' + s.separar + ' §7refaz §f' + s.refaz)
@@ -734,10 +673,6 @@
     var l = p.level
     if (!isDream(l)) { msg(ctx, '§cVoce nao esta no DreamMaze'); return 0 }
     var f = fOf(p.y)
-    if (ev === 'selar') {
-      if (!tentaSelar(l, f, true)) { msg(ctx, '§7Sem par de jogadores perto (ou sem sorte)'); return 1 }
-      msg(ctx, '§5Parede subiu entre os dois'); return 1
-    }
     susto(ev, l, p, f)
     msg(ctx, '§5Evento: §f' + ev)
     return 1
@@ -763,7 +698,6 @@
           .then(C.literal('escuro').executes(function (ctx) { return testCmd(ctx, 'escuro') }))
           .then(C.literal('desaba').executes(function (ctx) { return testCmd(ctx, 'desaba') }))
           .then(C.literal('repaint').executes(function (ctx) { return testCmd(ctx, 'repaint') }))
-          .then(C.literal('selar').executes(function (ctx) { return testCmd(ctx, 'selar') }))
           .then(C.literal('lampada').executes(function (ctx) { return testCmd(ctx, 'lampada') }))
           .then(C.literal('placa').executes(function (ctx) { return testCmd(ctx, 'placa') }))
           .then(C.literal('falsa').executes(function (ctx) { return testCmd(ctx, 'falsa') }))
