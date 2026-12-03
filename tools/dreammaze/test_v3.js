@@ -261,6 +261,7 @@ console.log('\n4d) paredes movedicas');
     displayClientMessage() { },
   });
 
+  const modsSnapshot = Object.assign({}, DMZ.mods || {});
   DMZ.anims.length = 0;
   const p4 = mkP('W4', 4);                       // andar 5 = spruce (NARROW_FLOOR)
   let mexeu4 = false;
@@ -280,6 +281,10 @@ console.log('\n4d) paredes movedicas');
 
   ok(C.shiftPeriod >= 6000, 'intervalo entre ondas >= 5 min', C.shiftPeriod + ' ticks');
   ok(C.shiftCooldown >= 6000, 'cooldown por jogador >= 5 min', C.shiftCooldown + ' ticks');
+
+  DMZ.mods = modsSnapshot;        // nao vaza parede mexida para os testes seguintes
+  DMZ.anims.length = 0;
+  DMZ.reopenQ = [];
 }
 
 // ------------------------------------------------------------- 5. remodel --
