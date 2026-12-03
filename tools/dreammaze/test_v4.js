@@ -28,6 +28,11 @@ const registry = {
   'minecraft:coal_ore': { air: false },
   'minecraft:iron_ore': { air: false },
   'minecraft:oak_log': { air: false },
+  'minecraft:mud_bricks': { air: false },
+  'minecraft:deepslate_tiles': { air: false },
+  'minecraft:water': { air: false },
+  'minecraft:lantern': { air: false },
+  'minecraft:netherrack': { air: false },
   'minecraft:oak_leaves': { air: false },
 };
 for (const r of JSON.parse(fs.readFileSync(__dirname + '/rooms_data.json', 'utf8'))) {
@@ -217,6 +222,31 @@ console.log('4) baus de loot espalhados por andar');
   let c5 = 0;
   for (const [, id] of lv2.blocks) if (id === 'minecraft:chest') c5++;
   ok(c5 === 0, 'andar 5 sem bau', c5 + ' baus');
+}
+
+console.log('6) esgoto abaixo do Y:0');
+{
+  const lv = novoLevel();
+  const n = A.buildSewage(lv, 0, 0);
+  ok(n === 256, 'chunk inteiro montado', n + ' colunas');
+  const piso = lv.blocks.get('5,-22,5');
+  const piso2 = lv.blocks.get('5,-21,5');
+  const teto = lv.blocks.get('5,-1,5');
+  ok(!!piso && piso !== 'minecraft:air', 'piso em y=-22', piso);
+  ok(!!piso2 && piso2 !== 'minecraft:air', 'segunda camada em y=-21', piso2);
+  ok(!!teto && teto !== 'minecraft:air', 'teto em y=-1 (abaixo da laje do andar 1)', teto);
+  let agua = 0, pilares = 0;
+  for (const [, v] of lv.blocks) {
+    if (v === 'minecraft:water') agua++;
+    if (v === 'minecraft:deepslate_tiles') pilares++;
+  }
+  ok(agua > 40, 'canais de agua', agua + ' blocos');
+  ok(pilares > 0, 'pilares de tijolo', pilares);
+  const lv2 = novoLevel();
+  A.buildSewage(lv2, 12, 12);          // chunk que contem o centro do tile (192,192)
+  ok(lv2.blocks.get('192,0,192') === 'minecraft:water', 'poco atravessa a laje do andar 1', lv2.blocks.get('192,0,192'));
+  ok(lv2.blocks.get('192,-1,192') === 'minecraft:water', 'e o teto do esgoto', lv2.blocks.get('192,-1,192'));
+  ok(lv2.blocks.get('192,-22,192') !== 'minecraft:water', 'fundo do poco e solido', lv2.blocks.get('192,-22,192'));
 }
 
 console.log('\n' + (fails === 0 ? 'RESULTADO: TODAS AS VERIFICACOES PASSARAM' : 'RESULTADO: ' + fails + ' FALHA(S)') + '  (' + checks + ' checagens)');

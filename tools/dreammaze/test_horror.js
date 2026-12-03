@@ -267,16 +267,23 @@ console.log('10) placa "voce ja esteve aqui"');
   p.fake = 'Kali';                      // nome do mod Fakename
   const srv = novoServer([p]);
   lv.server = srv;
+  // parede atras do jogador (olhando -Z) para a placa de parede
+  lv.blocos.set('100,46,101', stateFor('minecraft:stone_bricks'));
   const r = H.test('placa', lv, p, 2);
-  const setb = srv.comandos.filter((c) => c.indexOf('minecraft:oak_sign') >= 0);
+  const setb = srv.comandos.filter((c) => c.indexOf('_sign') >= 0);
   const merge = srv.comandos.filter((c) => c.indexOf('data merge block') >= 0);
   ok(r !== false && setb.length === 1, 'placa colocada', setb.length + ' setblock');
   ok(merge.length === 1, 'texto gravado na placa', merge.length + ' data merge');
   const txt = merge.length ? merge[0] : '';
-  ok(txt.indexOf('Voce ja esteve') >= 0 && txt.indexOf('aqui.') >= 0, 'linhas 1 e 2 corretas', 'ok');
+  const msgs = (txt.match(/\{"text":"[^"]*"\}/g) || []);
+  ok(msgs.length === 4, 'placa com 4 linhas', msgs.length + ' linhas');
+  ok(txt.indexOf('has_glowing_text:1b') >= 0, 'texto brilhante (le no escuro)', 'ok');
+  ok(/color:"(black|dark_gray|dark_red|dark_blue)"/.test(txt), 'cor sorteada', 'ok');
   ok(txt.indexOf('Kali') >= 0, 'usa o nome do Fakename (nao o da conta)', 'Kali');
   ok(txt.indexOf('Conta_Real') < 0, 'nao vaza o nick da conta', 'ok');
-  ok(/\{"text":"d\d+ \d+:\d\d"\}/.test(txt), 'quarta linha com dia e hora', 'ok');
+  ok(/\{"text":"d\d+ \d+:\d\d"\}/.test(txt), 'linha com dia e hora', 'ok');
+  ok(setb[0].indexOf('oak_wall_sign[facing=') >= 0 || setb[0].indexOf('oak_sign') >= 0,
+    'placa de parede (ou de chao como reserva)', setb[0].split('run ')[1]);
   ok(H.stats.placa >= 1, 'contador de placas', H.stats.placa);
   // registro de visita por chunk
   H.chunk = {}; H.visitas = {};

@@ -61,6 +61,9 @@
   }
 
   var NARROW_FLOOR = 4        // andar 5: corredores de 1 bloco
+  var SEWAGE_Y0 = -22         // esgoto: piso (abaixo do Y:0)
+  var SEWAGE_TOP = -1         // esgoto: teto, logo abaixo da laje do andar 1
+  var SEWAGE_STEP = 12        // ritmo dos pilares/canais
   var TREE_FLOOR = 5          // andar 6: caverna com carvalhos
 
   // ---- animacao de parede -------------------------------------------------
@@ -134,6 +137,14 @@
   }
 
   var AIR = stateOf('minecraft:air')
+  var SEW_FLOOR = [
+    stateOf('minecraft:mud_bricks'), stateOf('minecraft:stone_bricks'),
+    stateOf('minecraft:cracked_stone_bricks'), stateOf('minecraft:deepslate_tiles')
+  ]
+  var SEW_CEIL = stateOf('minecraft:stone_bricks')
+  var SEW_PILLAR = stateOf('minecraft:deepslate_tiles')
+  var SEW_WATER = stateOf('minecraft:water')
+  var SEW_LIGHT = stateOf('minecraft:lantern')
   for (var fmk in FLOOR_MIX) {
     var fmix = FLOOR_MIX[fmk]
     for (var fmi = 0; fmi < fmix.length; fmi++) fmix[fmi].st = stateOf(fmix[fmi].id)
@@ -1092,9 +1103,58 @@
   }
 
   // usado pelas ferramentas de verificacao: constroi o chunk inteiro
+  // ---- esgoto: andar unico abaixo do Y:0 ---------------------------------
+  // Corredores largos, piso de tijolo/lama, canais de agua a cada SEWAGE_STEP
+  // e pilares. Acesso: poco d'agua de 1x1 no centro do tile, que atravessa a
+  // laje do andar 1 (o jogador desce nadando e volta subindo).
+  function buildSewage(level, cx, cz) {
+    var bx = cx * 16
+    var bz = cz * 16
+    var y = SEWAGE_Y0
+    var n = 0, lx, lz, x, z, mat, canal
+    for (lx = 0; lx < 16; lx++) {
+      for (lz = 0; lz < 16; lz++) {
+        x = bx + lx
+        z = bz + lz
+        mat = SEW_FLOOR[hash3(x, 7, z, 0x5E1) % SEW_FLOOR.length]
+        level.setBlock(new BP(x, y, z), mat, 2)
+        level.setBlock(new BP(x, y + 1, z), mat, 2)
+        level.setBlock(new BP(x, SEWAGE_TOP, z), SEW_CEIL, 2)
+        // canal de agua: faixa de 3 blocos a cada SEWAGE_STEP
+        canal = (mod(x, SEWAGE_STEP) >= 4 && mod(x, SEWAGE_STEP) <= 6) ||
+                (mod(z, SEWAGE_STEP) >= 4 && mod(z, SEWAGE_STEP) <= 6)
+        if (canal) level.setBlock(new BP(x, y + 2, z), SEW_WATER, 2)
+        else level.setBlock(new BP(x, y + 2, z), AIR, 2)
+        // pilares nos cantos da grade
+        if (mod(x, SEWAGE_STEP) === 0 && mod(z, SEWAGE_STEP) === 0) {
+          for (var py = y; py <= SEWAGE_TOP; py++) level.setBlock(new BP(x, py, z), SEW_PILLAR, 2)
+          if (hash3(x, 9, z, 0x5E2) % 3 === 0) level.setBlock(new BP(x, y + 8, z), SEW_LIGHT, 2)
+        }
+        // interior vazio
+        for (var ay = y + 3; ay < SEWAGE_TOP; ay++) {
+          if (level.getBlockState(new BP(x, ay, z)).isAir()) continue
+          level.setBlock(new BP(x, ay, z), AIR, 2)
+        }
+        n++
+      }
+    }
+    // poco de acesso no centro do tile
+    var tx = Math.floor(cx / TILE_CHUNKS)
+    var tz = Math.floor(cz / TILE_CHUNKS)
+    var wx = tx * TILE + 192
+    var wz = tz * TILE + 192
+    if (wx >= bx && wx <= bx + 15 && wz >= bz && wz <= bz + 15) {
+      for (var wy = y + 2; wy <= PLATE; wy++) {
+        level.setBlock(new BP(wx, wy, wz), SEW_WATER, 2)
+      }
+    }
+    return n
+  }
+
   function buildChunk(level, cx, cz) {
     var total = 0
     for (var f = 0; f < FLOORS; f++) total += buildFloor(level, cx, cz, f)
+    total += buildSewage(level, cx, cz)      // por ultimo: fura a laje do andar 1
     return total
   }
 
@@ -2046,6 +2106,9 @@
     buildTrees: buildTrees,
     buildChests: buildChests,
     buildLamps: buildLamps,
+    buildSewage: buildSewage,
+    sewageTop: SEWAGE_TOP,
+    sewageY0: SEWAGE_Y0,
     lampFloor: LAMP_FLOOR,
     fineOpen: fineOpen,
     fineBits: fineBits,
@@ -2183,7 +2246,7 @@
         var fIn = String(fpl.level.dimension).indexOf('dreammaze') >= 0
         guardFlight(fpl, fIn)
         // caiu abaixo do mundo (espectador atravessa o piso em min_y=0) -> volta
-        if (fIn && fpl.y < 0.5) {
+        if (fIn && fpl.y < -62.5) {
           try {
             server.runCommandSilent('execute in ' + DIM_ID + ' run tp ' + fpl.name + ' 215.5 2 215.5')
             fpl.tell(Text.literal('DreamMaze: voce caiu fora do mundo - voltando para a entrada'))

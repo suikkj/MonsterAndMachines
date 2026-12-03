@@ -31,7 +31,7 @@
     visitas: {},
     visitaN: 0,
     proximo: {},
-    stats: { foot: 0, torch: 0, collapse: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
+    stats: { foot: 0, torch: 0, collapse: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, texto: 0, instavel: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
   }
   DMZ.horror = H
 
@@ -349,6 +349,20 @@
   // ------------------------------------------- 7b. "voce ja esteve aqui" ----
   var VISITA_CHANCE = 1        // % por chunk ja visitado
 
+  // frases das placas: variam, e algumas respondem ao que o jogador fez
+  var PLACA_TXT = [
+    'Voce ja esteve aqui',
+    'Eu vi voce passar',
+    'Nao era voce ontem',
+    'Ele anotou seu nome',
+    'Volte por onde veio',
+    'A saida nao existe',
+    'Pare de olhar para tras',
+    'Contei seus passos'
+  ]
+
+  var PLACA_COR = ['black', 'dark_gray', 'dark_red', 'black', 'dark_blue']
+
   function horaTexto(l) {
     var t = 0
     try { t = l.getDayTime() } catch (e) { t = 0 }
@@ -363,28 +377,45 @@
     return t.length > n ? t.substring(0, n) : t
   }
 
+  // placa na PAREDE atras do jogador (ele tem que se virar para ler), com texto
+  // brilhante para aparecer no escuro, frase sorteada e o nome do Fakename.
   function placa(l, p) {
     var s = srv(l)
     if (!s) return false
     var x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z)
-    var dx = 0, dz = 0, look = null
+    var dx = 0, dz = 1, look = null
     try { look = p.getLookAngle() } catch (e) { look = null }
     if (look) {
-      if (Math.abs(look.x) > Math.abs(look.z)) dx = look.x > 0 ? 1 : -1
-      else dz = look.z > 0 ? 1 : -1
+      if (Math.abs(look.x) > Math.abs(look.z)) { dx = look.x > 0 ? 1 : -1; dz = 0 }
+      else { dx = 0; dz = look.z > 0 ? 1 : -1 }
     }
-    var px = x + dx, pz = z + dz
-    if (!ar(l, px, y, pz) || !solido(l, px, y - 1, pz)) { px = x; pz = z }
-    if (!ar(l, px, y, pz) || !solido(l, px, y - 1, pz)) return false
-    cmd(s, 'execute in ' + DMZ_DIM + ' run setblock ' + px + ' ' + y + ' ' + pz + ' minecraft:oak_sign')
-    var q1 = "'" + '{"text":"Voce ja esteve"}' + "'"
-    var q2 = "'" + '{"text":"aqui."}' + "'"
-    var q3 = "'" + '{"text":"' + corta(nomeFake(p), 15) + '"}' + "'"
-    var q4 = "'" + '{"text":"' + horaTexto(l) + '"}' + "'"
-    cmd(s, 'execute in ' + DMZ_DIM + ' run data merge block ' + px + ' ' + y + ' ' + pz +
-      ' {front_text:{messages:[' + q1 + ',' + q2 + ',' + q3 + ',' + q4 + ']}}')
+    // parede tem que estar do lado OPOSTO ao olhar
+    var wx = x - dx, wz = z - dz
+    if (!solido(l, wx, y, wz)) {
+      // sem parede atras: cai para o chao, como antes
+      if (!ar(l, x, y, z) || !solido(l, x, y - 1, z)) return false
+      cmd(s, 'execute in ' + DMZ_DIM + ' run setblock ' + x + ' ' + y + ' ' + z + ' minecraft:oak_sign')
+      var f1 = PLACA_TXT[Math.floor(Math.random() * PLACA_TXT.length)]
+      cmd(s, 'execute in ' + DMZ_DIM + ' run data merge block ' + x + ' ' + y + ' ' + z +
+        ' {front_text:{messages:[' + j1(f1) + ',' + j1('') + ',' + j1(corta(nomeFake(p), 15)) + ',' + j1(horaTexto(l)) + ']}}')
+      H.stats.placa++
+      return true
+    }
+    var face = dx > 0 ? 'east' : dx < 0 ? 'west' : dz > 0 ? 'south' : 'north'
+    if (!ar(l, x, y, z)) return false
+    cmd(s, 'execute in ' + DMZ_DIM + ' run setblock ' + x + ' ' + y + ' ' + z +
+      ' minecraft:oak_wall_sign[facing=' + face + ']')
+    var frase = PLACA_TXT[Math.floor(Math.random() * PLACA_TXT.length)]
+    var cor = PLACA_COR[Math.floor(Math.random() * PLACA_COR.length)]
+    cmd(s, 'execute in ' + DMZ_DIM + ' run data merge block ' + x + ' ' + y + ' ' + z +
+      ' {front_text:{color:"' + cor + '",has_glowing_text:1b,messages:[' +
+      j1(frase) + ',' + j1(corta(nomeFake(p), 15)) + ',' + j1(horaTexto(l)) + ',' + j1('--') + ']}}')
     H.stats.placa++
     return true
+  }
+
+  function j1(txt) {
+    return "'" + '{"text":"' + String(txt).replace(/"/g, '') + '"}' + "'"
   }
 
   function visitaChunk(l, p) {
@@ -407,8 +438,8 @@
 
   // --------------------------------------------- 7c. expedicao falsa --------
   var NICKS = ['Kali', 'Oribela', 'Carlito', 'Roselynne', 'Desi']
-  var FALSA_MIN = 9600        // 8 min
-  var FALSA_MAX = 21600       // 18 min
+  var FALSA_MIN = 24000       // 20 min
+  var FALSA_MAX = 48000       // 40 min
   // 20 ticks = 1 s
   var EV_MIN = 1800           // 90 s entre eventos de um mesmo jogador
   var EV_MAX = 4200           // 210 s
@@ -460,6 +491,58 @@
       snd(l, volta[0], volta[1], volta[2], 'minecraft:entity.enderman.teleport', 0.8, 1.2)
     })
     H.stats.separar++
+    return true
+  }
+
+  // ---------------------------------------- 7e. texto corrompido -----------
+  var TEXTOS = [
+    'VOCE NAO ESTA SOZINHO',
+    'ELE ESTA ATRAS DE VOCE',
+    'NAO ERA VOCE ONTEM',
+    'EU CONTEI SEUS PASSOS',
+    'SAIA ENQUANTO PODE',
+    'O LABIRINTO LEMBRA'
+  ]
+
+  function textoCorrompido(l, p) {
+    var frase = TEXTOS[Math.floor(Math.random() * TEXTOS.length)]
+    var lixo = ''
+    var i
+    for (i = 0; i < 14; i++) lixo += '\u00a7k' + String.fromCharCode(65 + Math.floor(Math.random() * 26))
+    try { p.tell(Text.literal('\u00a78' + lixo + '\u00a7r \u00a77' + frase)) } catch (e) { }
+    snd(l, p.x, p.y, p.z, 'horror_element_mod:acouphene', 0.3, 0.7)
+    H.stats.texto++
+  }
+
+  // ---------------------------------------- 7f. instabilidade ---------------
+  function instabilidade(l, p) {
+    var px = Math.floor(p.x), py = Math.floor(p.y), pz = Math.floor(p.z)
+    var i, x, y, z, st, id
+    var trocas = []
+    var mal = null
+    try { mal = A.stateOfSpec('minecraft:netherrack') } catch (e) { mal = null }
+    if (!mal) return false
+    for (i = 0; i < 60 && trocas.length < 6; i++) {
+      x = px + Math.floor(Math.random() * 11) - 5
+      y = py + Math.floor(Math.random() * 5) - 2
+      z = pz + Math.floor(Math.random() * 11) - 5
+      st = bst(l, x, y, z)
+      if (!st || (st.isAir && st.isAir())) continue
+      try { id = String(st.getBlock().builtInRegistryHolder().key().location()) } catch (e2) { continue }
+      if (id.indexOf('lamp') >= 0 || id.indexOf('chest') >= 0 || id.indexOf('sign') >= 0) continue
+      trocas.push([x, y, z, st])
+      try { l.setBlock(new BP(x, y, z), mal, 3) } catch (e3) { }
+    }
+    if (!trocas.length) return false
+    snd(l, p.x, p.y, p.z, 'minecraft:block.stone.break', 0.55, 0.5)
+    snd(l, p.x, p.y, p.z, 'minecraft:entity.enderman.stare', 0.4, 0.7)
+    later(60, function () {
+      var q
+      for (q = 0; q < trocas.length; q++) {
+        try { l.setBlock(new BP(trocas[q][0], trocas[q][1], trocas[q][2]), trocas[q][3], 3) } catch (e4) { }
+      }
+    })
+    H.stats.instavel++
     return true
   }
 
@@ -525,6 +608,8 @@
       return
     }
     if (nomeEv === 'desaba') { if (desabar(l, p, f)) snd(l, p.x, p.y, p.z, 'minecraft:entity.generic.explode', 0.5, 0.5); return }
+    if (nomeEv === 'texto') { textoCorrompido(l, p); return }
+    if (nomeEv === 'instavel') { instabilidade(l, p); return }
     if (nomeEv === 'lampada') { lampadaEstoura(l, p, f); return }
     if (nomeEv === 'placa') { placa(l, p); return }
     if (nomeEv === 'falsa') { entradaFalsa(l); return }
@@ -559,9 +644,9 @@
   function poolDe(f, setor) {
     var pool = ['foot', 'foot', 'amb', 'amb']
     if (f === 0) { pool.push('kids', 'foot', 'separar'); }
-    if (f === 1) { pool.push('heart', 'repaint', 'repaint', 'kids', 'amb'); }
-    if (f === 2) { pool.push('janela', 'cego', 'repaint', 'heart', 'separar'); }
-    if (f === 3) { pool.push('escuro', 'voz', 'gaoler', 'escuro', 'cego'); }
+    if (f === 1) { pool.push('heart', 'repaint', 'repaint', 'kids', 'amb', 'instavel'); }
+    if (f === 2) { pool.push('janela', 'cego', 'repaint', 'heart', 'separar', 'texto'); }
+    if (f === 3) { pool.push('escuro', 'voz', 'gaoler', 'escuro', 'cego', 'texto', 'instavel'); }
     if (f === 4) { pool.push('refaz'); }
     if (f === 4) { pool.push('voz', 'amb', 'foot', 'janela'); }
     if (f === 5) { pool.push('desaba', 'desaba', 'foot', 'heart', 'refaz'); }
@@ -700,6 +785,8 @@
           .then(C.literal('escuro').executes(function (ctx) { return testCmd(ctx, 'escuro') }))
           .then(C.literal('desaba').executes(function (ctx) { return testCmd(ctx, 'desaba') }))
           .then(C.literal('repaint').executes(function (ctx) { return testCmd(ctx, 'repaint') }))
+          .then(C.literal('texto').executes(function (ctx) { return testCmd(ctx, 'texto') }))
+          .then(C.literal('instavel').executes(function (ctx) { return testCmd(ctx, 'instavel') }))
           .then(C.literal('lampada').executes(function (ctx) { return testCmd(ctx, 'lampada') }))
           .then(C.literal('placa').executes(function (ctx) { return testCmd(ctx, 'placa') }))
           .then(C.literal('falsa').executes(function (ctx) { return testCmd(ctx, 'falsa') }))

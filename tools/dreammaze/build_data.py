@@ -29,7 +29,7 @@ PITCH = 22       # passo vertical (laje 2 + parede 20)
 PLATE = 2
 WALLH = 20
 FLOORS = 10
-HEIGHT = 224
+HEIGHT = 288          # -64 .. 224 (esgoto em -22, topo em 220)
 TILE = NC * 2 * UNIT            # 400
 REPORT = []
 
@@ -347,7 +347,7 @@ def main():
     log("passo por andar      : %d" % PITCH)
     log("andares              : %d" % FLOORS)
     log("ultimo bloco usado   : barreira em y=%d (paredes do andar 10 terminam em %d)" % (FLOORS * PITCH, FLOORS * PITCH - 1))
-    log("ALTURA DA DIMENSAO   : %d  (multiplo de 16, min_y=0)" % HEIGHT)
+    log("ALTURA DA DIMENSAO   : %d  (multiplo de 16, min_y=-64)" % HEIGHT)
     log("altura util ocupada  : %d de %d blocos -> %.1f%% preenchido" %
         (FLOORS * PITCH, HEIGHT, 100.0 * FLOORS * PITCH / HEIGHT))
 
@@ -431,7 +431,7 @@ def main():
         "coordinate_scale": 1.0,
         "ambient_light": 0.0,   # escuro de verdade: sem esse brilho base da pra ver no escuro
         "logical_height": HEIGHT,
-        "min_y": 0,
+        "min_y": -64,
         "height": HEIGHT,
         "infiniburn": "#minecraft:infiniburn_overworld",
         "effects": "minecraft:overworld",

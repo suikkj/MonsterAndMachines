@@ -41,8 +41,8 @@ laje (stone+moss)    : 2
 passo por andar      : 22
 andares              : 10
 ultimo bloco usado   : barreira em y=220 (paredes do andar 10 terminam em 219)
-ALTURA DA DIMENSAO   : 224  (multiplo de 16, min_y=0)
-altura util ocupada  : 220 de 224 blocos -> 98.2% preenchido
+ALTURA DA DIMENSAO   : 288  (multiplo de 16, min_y=-64)
+altura util ocupada  : 220 de 288 blocos -> 76.4% preenchido
 
 == custo de geracao ==
 colunas de parede por tile: 74400 (46.5%)
@@ -50,8 +50,8 @@ colunas visiveis (casca): 15630 (21.0% das paredes)
 por chunk: 25.0 colunas -> 500 blocos/andar -> 5001 blocos (10 andares, parede oca)
 por chunk com parede macica: 23808 blocos
 
-escrito: dreammaze.js (101667 bytes)
+escrito: dreammaze.js (104463 bytes)
 escrito: data/dreammaze/{dimension,dimension_type,worldgen/biome}
 escrito: data/dreammaze/loot_table/chests/biblioteca.json
 escrito: data/dreammaze/loot_table/chests/{andar1..andar6}.json
-lajes do gerador: 221 blocos ate y=220 (altura da dimensao 224)
+lajes do gerador: 221 blocos ate y=220 (altura da dimensao 288)

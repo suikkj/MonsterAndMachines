@@ -8,9 +8,9 @@
   "natural": true,
   "coordinate_scale": 1.0,
   "ambient_light": 0.0,
-  "logical_height": 224,
-  "min_y": 0,
-  "height": 224,
+  "logical_height": 288,
+  "min_y": -64,
+  "height": 288,
   "infiniburn": "#minecraft:infiniburn_overworld",
   "effects": "minecraft:overworld",
   "monster_spawn_light_level": {
