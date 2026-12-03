@@ -983,6 +983,15 @@
 
   // sonda: o andar f deste chunk ja foi construido?
   function alreadyBuilt(level, cx, cz, f) {
+    if (f === -1) {
+      // esgoto: ja existe se o piso em SEWAGE_Y0 nao for ar
+      try {
+        var sp = new BP(cx * 16 + 5, SEWAGE_Y0, cz * 16 + 5)
+        return !level.getBlockState(sp).isAir()
+      } catch (e) {
+        return false
+      }
+    }
     if (f < 0 || f >= FLOORS) return true
     var bx = cx * 16
     var bz = cz * 16
@@ -1034,6 +1043,9 @@
 
   // constroi as paredes de UM andar de UM chunk (+ as escadas daquele andar)
   function buildFloor(level, cx, cz, f) {
+    // f = -1 e' o esgoto (abaixo do Y:0). Ele nao e' um andar do labirinto, mas
+    // passa pela mesma fila: sem isso o esgoto nunca era construido.
+    if (f === -1) return buildSewage(level, cx, cz)
     if (f < 0 || f >= FLOORS) return 0
     var bx = cx * 16
     var bz = cz * 16
@@ -1134,11 +1146,6 @@
         if (mod(x, SEWAGE_STEP) === 0 && mod(z, SEWAGE_STEP) === 0) {
           for (var py = y; py <= SEWAGE_TOP; py++) level.setBlock(new BP(x, py, z), SEW_PILLAR, 2)
           if (hash3(x, 9, z, 0x5E2) % 3 === 0) level.setBlock(new BP(x, y + 8, z), SEW_LIGHT, 2)
-        }
-        // interior vazio
-        for (var ay = y + 3; ay < SEWAGE_TOP; ay++) {
-          if (level.getBlockState(new BP(x, ay, z)).isAir()) continue
-          level.setBlock(new BP(x, ay, z), AIR, 2)
         }
         n++
       }
@@ -1398,7 +1405,12 @@
   // a posicao faz parte da ESTRUTURA do labirinto? (laje, parede, poco, barreira)
   // fora dessas posicoes o jogador constroi e quebra o que quiser.
   function isStructurePos(x, y, z) {
-    if (y < 0 || y > CEIL_Y) return false
+    if (y < SEWAGE_Y0 || y > CEIL_Y) return false
+    if (y < 0) {
+      // esgoto: piso (-22/-21), teto (-1) e pilares a cada SEWAGE_STEP
+      if (y <= SEWAGE_Y0 + 1 || y === SEWAGE_TOP) return true
+      return mod(x, SEWAGE_STEP) === 0 && mod(z, SEWAGE_STEP) === 0
+    }
     if (y >= CEIL_Y) return true                        // barreira invisivel
     if ((y % FPITCH) < PLATE) return true               // laje (piso/teto)
     var f = Math.floor((y - PLATE) / FPITCH)
@@ -1668,7 +1680,7 @@
   }
 
   function enqueue(cx, cz, f) {
-    if (f < 0 || f >= FLOORS) return false
+    if (f < -1 || f >= FLOORS) return false      // -1 = esgoto
     var key = cx + ',' + cz + ',' + f
     if (DMZ.built[key] || DMZ.queue[key]) return false
     if (DMZ.queueN > 6000) return false
@@ -1691,7 +1703,7 @@
       var pl = players.get(p)
       if (String(pl.level.dimension).indexOf('dreammaze') < 0) continue
       var pf = Math.floor((pl.y - PLATE) / FPITCH)
-      if (pf < 0) pf = 0
+      if (pf < -1) pf = -1
       if (pf >= FLOORS) pf = FLOORS - 1
       if (Math.abs(cp.x - (Math.floor(pl.x) >> 4)) > 14) continue
       if (Math.abs(cp.z - (Math.floor(pl.z) >> 4)) > 14) continue
@@ -1712,7 +1724,7 @@
       var pl = players.get(p)
       if (String(pl.level.dimension).indexOf('dreammaze') < 0) continue
       var pf = Math.floor((pl.y - PLATE) / FPITCH)
-      if (pf < 0) pf = 0
+      if (pf < -1) pf = -1
       if (pf >= FLOORS) pf = FLOORS - 1
       var ccx = Math.floor(pl.x) >> 4
       var ccz = Math.floor(pl.z) >> 4
@@ -1819,16 +1831,33 @@
       }
     } catch (e) { }
     var y = f * FPITCH + PLATE
+    // Constroi 3x3 chunks ao redor da entrada ANTES do tp. Com o mundo zerado
+    // (ou chuva de chunks novos) o jogador cairia no vazio enquanto a fila anda.
+    var ecx = 215 >> 4
+    var ecz = 215 >> 4
     try {
       var lvl0 = dreamLevel(server)
-      if (lvl0) lvl0.getChunk(215 >> 4, 215 >> 4)
+      if (lvl0) {
+        var bdx, bdz, bcx, bcz, bkey
+        for (bdx = -1; bdx <= 1; bdx++) {
+          for (bdz = -1; bdz <= 1; bdz++) {
+            bcx = ecx + bdx
+            bcz = ecz + bdz
+            try { lvl0.getChunk(bcx, bcz) } catch (ec) { }
+            bkey = bcx + ',' + bcz + ',' + f
+            if (!alreadyBuilt(lvl0, bcx, bcz, f)) { buildFloor(lvl0, bcx, bcz, f); markBuilt(bkey) }
+            if (f - 1 >= -1) {
+              bkey = bcx + ',' + bcz + ',' + (f - 1)
+              if (!alreadyBuilt(lvl0, bcx, bcz, f - 1)) { buildFloor(lvl0, bcx, bcz, f - 1); markBuilt(bkey) }
+            }
+          }
+        }
+      }
     } catch (e) { }
     server.runCommandSilent('execute in ' + DIM_ID + ' run tp ' + player.name + ' 215.5 ' + y + ' 215.5')
     // enfileira 3x3 chunks ao redor da entrada SEM filtrar por hasChunk: o tp carrega
     // o chunk no tick seguinte e a fila re-tenta por 60 ticks (senao o jogador cai
     // num piso vazio e pode ficar dentro da parede quando ela for construida)
-    var ecx = 215 >> 4
-    var ecz = 215 >> 4
     for (var edx = -1; edx <= 1; edx++) {
       for (var edz = -1; edz <= 1; edz++) {
         enqueue(ecx + edx, ecz + edz, f)
@@ -1949,7 +1978,7 @@
     var ccx = Math.floor(player.x) >> 4
     var ccz = Math.floor(player.z) >> 4
     var pf = Math.floor((player.y - PLATE) / FPITCH)
-    if (pf < 0) pf = 0
+    if (pf < -1) pf = -1
     if (pf >= FLOORS) pf = FLOORS - 1
     var src = lvl.getChunkSource()
     DMZ.remodelSalt = ((DMZ.remodelSalt | 0) + 1) | 0
@@ -2036,7 +2065,7 @@
     var ccx = Math.floor(player.x) >> 4
     var ccz = Math.floor(player.z) >> 4
     var pf = Math.floor((player.y - PLATE) / FPITCH)
-    if (pf < 0) pf = 0
+    if (pf < -1) pf = -1
     if (pf >= FLOORS) pf = FLOORS - 1
     var src = lvl.getChunkSource()
     var n = 0

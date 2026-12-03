@@ -5,6 +5,22 @@
     "settings": {
       "layers": [
         {
+          "block": "minecraft:air",
+          "height": 42
+        },
+        {
+          "block": "minecraft:stone_bricks",
+          "height": 1
+        },
+        {
+          "block": "minecraft:moss_block",
+          "height": 1
+        },
+        {
+          "block": "minecraft:air",
+          "height": 20
+        },
+        {
           "block": "minecraft:stone_bricks",
           "height": 1
         },
