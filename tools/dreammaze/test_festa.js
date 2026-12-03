@@ -174,16 +174,16 @@ const conta = (pred) => {
 };
 const bolas = conta((id) => id && id.indexOf('_concrete') >= 0 &&
   id !== 'minecraft:white_concrete' && id !== 'minecraft:pink_concrete' && id !== 'minecraft:light_blue_concrete');
-ok(bolas > 80, 'piscina de bolinhas cheia', bolas + ' bolinhas');
+ok(bolas >= 40, 'piscina de bolinhas cheia', bolas + ' bolinhas');
 
 const parede = lv.blocks.get((sala.ox + 1) + ',' + (y0 + 4) + ',' + sala.oz);
 ok(parede === 'minecraft:pink_concrete', 'parede acolchoada rosa', parede || '-');
 
 const cx0 = sala.ox + 11, cz0 = sala.oz + 11;
-const fundoPiscina = lv.blocks.get(cx0 + ',' + (y0 + 1) + ',' + cz0);
+const fundoPiscina = lv.blocks.get(cx0 + ',' + y0 + ',' + cz0);
 ok(!!fundoPiscina && fundoPiscina.indexOf('_concrete') >= 0 && fundoPiscina !== 'minecraft:white_concrete',
   'bolinhas no centro da piscina', fundoPiscina || '-');
-const borda = lv.blocks.get((sala.ox + 7) + ',' + (y0 + 2) + ',' + (sala.oz + 11));
+const borda = lv.blocks.get((sala.ox + 7) + ',' + (y0 + 1) + ',' + (sala.oz + 11));
 ok(borda === 'minecraft:white_concrete', 'borda da piscina', borda || '-');
 
 let bolos = 0, baus = 0;

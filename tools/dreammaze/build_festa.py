@@ -150,6 +150,17 @@ poe(2, 2, 21, 22, True)
 for x in (7, 13, 19):
     poe(x, 7, 1, 21, True)
 
+# ------------------------------------------------------------- deslocamento -
+# O pasteRoom poe o ry=0 EXATAMENTE na laje do labirinto (o chao do corredor).
+# Entao a sala tem que comecar no ry=0: sem isso o piso fica 1 bloco acima do
+# corredor e o jogador precisa pular para entrar. Desloca tudo 1 para baixo e
+# repete o teto, mantendo os 20 de altura.
+grade2 = [[[0 for _ in range(W)] for _ in range(H)] for _ in range(ALT)]
+for _y in range(ALT - 1):
+    grade2[_y] = grade[_y + 1]
+grade2[ALT - 1] = [list(linha) for linha in grade[ALT - 1]]
+grade = grade2
+
 # ------------------------------------------------------------- serializa ----
 vals = []
 for y in range(ALT):
