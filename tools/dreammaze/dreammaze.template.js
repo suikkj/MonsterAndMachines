@@ -67,8 +67,10 @@
   var ANIM_LAYER_EVERY = 2    // ticks por camada (20 camadas = 2 s no total)
 
   var SCAN_R = 8              // raio (chunks) que acompanha o jogador
-  var SHIFT_PERIOD = 800      // ticks entre tentativas de mexer paredes (40 s)
-  var SHIFT_COOLDOWN = 500    // ticks minimos por jogador (25 s)
+  var SHIFT_PERIOD = 6000     // 5 min entre ondas de parede (era 40 s)
+  var SHIFT_COOLDOWN = 7200   // 6 min por jogador (era 25 s)
+  var SHIFT_WAVE = 2          // paredes que fecham na onda (e reabrem 5 s depois)
+  var SHIFT_REOPEN = 100      // ticks ate reabrir (5 s)
   var SHIFT_MAX_DIST = 6      // raio em celulas ao redor do jogador (era 4)
   var BUILD_BUDGET_MS = 12    // orcamento por tick para construir chunk-andares
   var BUILD_MAX_PER_TICK = 4  // teto de chunk-andares por tick (~1.4k blocos cada)
@@ -1235,11 +1237,12 @@
     DMZ.anims = keep
   }
 
-  function shiftOneWall(server, level, player) {
+  function shiftOneWall(server, level, player, forcar) {
     var px = Math.floor(player.x)
     var pz = Math.floor(player.z)
     var pf = Math.floor((player.y - PLATE) / FPITCH)
     if (pf < 0 || pf >= FLOORS) return false
+    if (pf === NARROW_FLOOR) return false        // andar 5 (spruce): paredes fixas
     var tx = Math.floor(px / TILE)
     var tz = Math.floor(pz / TILE)
     var c = cellOf(px, pz)
@@ -1263,6 +1266,8 @@
       }
       var isSeam = (axis === 'W' && i === 0) || (axis === 'N' && j === 0)
       var target = !edgeOpen(bits, axis, i, j)
+      if (forcar === 'close' && !target) continue      // so fecha o que esta aberto
+      if (forcar === 'open' && target) continue        // so abre o que esta fechado
       if (isSeam && !target) continue          // emenda nunca fecha
       var test = bits.slice(0)
       setEdge(test, axis, i, j, target)
@@ -2144,6 +2149,16 @@
       if (tc % 20 === 0) scanAround(server)
       if (DMZ.queueN > 0 && !stalled) drainQueue(server)
       try { stepAnims() } catch (ea) { DMZ.stats.err++ }
+      if (DMZ.reopenQ && DMZ.reopenQ.length) {
+        var fq = []
+        for (var qi = 0; qi < DMZ.reopenQ.length; qi++) {
+          var jq = DMZ.reopenQ[qi]
+          if (tc >= jq.at) {
+            for (var qj = 0; qj < jq.n; qj++) { try { shiftOneWall(server, jq.lvl, jq.pl, 'open') } catch (eq) { } }
+          } else fq.push(jq)
+        }
+        DMZ.reopenQ = fq
+      }
       try { drainPaintings(server) } catch (ep) { DMZ.stats.err++ }
       try { stepRemodel(server) } catch (er) { DMZ.stats.err++ }
       if (tc % 20 === 0 && !stalled) { try { guardFire(server) } catch (ef) { DMZ.stats.err++ } }
@@ -2170,8 +2185,15 @@
           if (String(pl.level.dimension).indexOf('dreammaze') < 0) continue
           var last = DMZ.session[pl.name] || -99999
           if (tc - last < DMZ.cfg.shiftCooldown) continue
-          var n = 1 + ((Math.random() * 2) | 0)
-          for (var q = 0; q < n; q++) shiftOneWall(server, pl.level, pl)
+          // nao gasta a vez num andar onde parede nao se mexe
+          var fpl2 = Math.floor((pl.y - PLATE) / FPITCH)
+          if (fpl2 === NARROW_FLOOR) continue
+          var feitos = 0
+          for (var q = 0; q < SHIFT_WAVE; q++) { if (shiftOneWall(server, pl.level, pl, 'close')) feitos++ }
+          if (!feitos) continue
+          // reabre as mesmas tantas 5 s depois: o efeito e' fechar e abrir
+          if (!DMZ.reopenQ) DMZ.reopenQ = []
+          DMZ.reopenQ.push({ at: tc + SHIFT_REOPEN, lvl: pl.level, pl: pl, n: feitos })
           DMZ.session[pl.name] = tc
         } catch (e) { console.error('[DreamMaze] shift: ' + e) }
       }
