@@ -86,21 +86,23 @@
     if (a !== 4 || b !== 0) throw new Error('andar1=' + a + ' topo=' + b);
     return '4 / 0';
   });
-  chk('salas: 20% por regiao, so nos andares 2 e 3', function () {
-    var hits = 0, trials = 0, errado = 0;
+  chk('salas: 20% por regiao, so nos andares com sala', function () {
+    var comSala = {}, n = 0, k;
+    var salas = DMZ.cfg.rooms;
+    for (k = 0; k < salas.length; k++) { comSala[salas[k].floor] = 1; n++; }
+    var hits = 0, errado = 0;
     for (var f = 0; f < 10; f++) {
       for (var rx = 0; rx < 40; rx++) for (var rz = 0; rz < 40; rz++) {
         var r = A.roomAt(rx, rz, f);
         if (!r) continue;
-        if (f !== 1 && f !== 2) errado++;
-        else { hits++; trials++; }
+        if (!comSala[f]) errado++;
+        else hits++;
       }
     }
     if (errado) throw new Error(errado + ' no andar errado');
-    // taxa medida so nos dois andares que tem sala
-    var pct = 100 * hits / (2 * 40 * 40);
+    var pct = 100 * hits / (n * 40 * 40);
     if (pct < 16 || pct > 24) throw new Error('taxa ' + pct.toFixed(2) + '%');
-    return hits + ' salas, ' + pct.toFixed(2) + '%';
+    return hits + ' salas em ' + n + ' andares, ' + pct.toFixed(2) + '%';
   });
 
   chk('textura: hash3 mistura as 3 variacoes sem faixa', function () {

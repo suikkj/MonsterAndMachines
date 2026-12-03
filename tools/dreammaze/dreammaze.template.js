@@ -57,7 +57,10 @@
         { id: 'minecraft:tuff', w: 14 },
         { id: 'minecraft:gravel', w: 6 },
         { id: 'minecraft:coal_ore', w: 5 },
-        { id: 'minecraft:iron_ore', w: 3 }]
+        { id: 'minecraft:iron_ore', w: 3 }],
+    // andar 8: aniversario/playroom -- parede acolchoada rosa e branca
+    7: [{ id: 'minecraft:white_concrete', w: 56 },
+        { id: 'minecraft:pink_concrete', w: 44 }]
   }
 
   var NARROW_FLOOR = 4        // andar 5: corredores de 1 bloco
@@ -598,7 +601,9 @@
     var lootMap = {}
     for (var li = 0; li < def.palette.length; li++) {
       var base = String(def.palette[li]).split('[')[0]
-      if (ROOM_LOOT[base]) lootMap[li] = ROOM_LOOT[base]
+      // sala pode trazer a propria tabela (def.loot); senao usa a global
+      var lt = (def.loot && def.loot[base]) || ROOM_LOOT[base]
+      if (lt) lootMap[li] = lt
     }
     roomLootIdx[def.id] = lootMap
     var n = def.w * def.h * def.l
