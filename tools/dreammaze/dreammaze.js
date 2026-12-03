@@ -1339,7 +1339,11 @@
   }
 
   // bloco que o jogador colocou: pode quebrar de novo (fila com poda)
-  var FIRE_IDS = { 'minecraft:fire': 1, 'minecraft:soul_fire': 1 }
+  // fogo e lava: nada disso sobrevive dentro do labirinto (o guardiao apaga)
+  var FIRE_IDS = {
+    'minecraft:fire': 1, 'minecraft:soul_fire': 1,
+    'minecraft:lava': 1, 'minecraft:flowing_lava': 1
+  }
   var NO_FIRE_ITEMS = {
     'minecraft:flint_and_steel': 1, 'minecraft:fire_charge': 1,
     'minecraft:lava_bucket': 1
@@ -1379,8 +1383,8 @@
       var y0 = f * FPITCH + PLATE
       var y1 = y0 + WALLH
       var n = 0
-      for (x = px - 12; x <= px + 12; x++) {
-        for (z = pz - 12; z <= pz + 12; z++) {
+      for (x = px - 10; x <= px + 10; x++) {
+        for (z = pz - 10; z <= pz + 10; z++) {
           for (y = y0; y <= y1; y++) {
             st = lvl.getBlockState(new BP(x, y, z))
             if (st != null && FIRE_IDS[blockIdOf(st)]) {
@@ -1419,6 +1423,39 @@
     } catch (e) { }
   }
 
+  // tentou quebrar a estrutura? o labirinto cospe o jogador a ~50 blocos dali
+  function punirQuebra(pl, pos) {
+    var now = Date.now()
+    var nm = 'x'
+    try { nm = String(pl.name) } catch (e) { }
+    if (!DMZ.punT) DMZ.punT = {}
+    if (now - (DMZ.punT[nm] || 0) < 4000) return false
+    var lvl = null
+    try { lvl = pl.level } catch (e) { return false }
+    if (!lvl) return false
+    var f = Math.floor((pl.y - PLATE) / FPITCH)
+    if (f < 0) f = 0
+    if (f >= FLOORS) f = FLOORS - 1
+    var y = f * FPITCH + PLATE
+    var i, ang, d, x, z
+    for (i = 0; i < 48; i++) {
+      ang = Math.random() * Math.PI * 2
+      d = 44 + Math.random() * 12
+      x = Math.round(pos.x + Math.cos(ang) * d)
+      z = Math.round(pos.z + Math.sin(ang) * d)
+      if (!isAirAt(lvl, x, y, z)) continue
+      if (!isAirAt(lvl, x, y + 1, z)) continue
+      if (isAirAt(lvl, x, y - 1, z)) continue
+      DMZ.punT[nm] = now
+      try { pl.teleportTo(x + 0.5, y, z + 0.5) } catch (e2) { return false }
+      try { lvl.playSound(null, x + 0.5, y, z + 0.5, 'minecraft:entity.enderman.teleport', 'hostile', 1.0, 0.6) } catch (e3) { }
+      try { pl.displayClientMessage(Text.literal('A estrutura rejeitou voce'), true) } catch (e4) { }
+      DMZ.stats.pun = (DMZ.stats.pun | 0) + 1
+      return true
+    }
+    return false
+  }
+
   function onBlockBreak(event) {
     try {
       var lvl = event.getLevel()
@@ -1439,6 +1476,7 @@
       if (!estrutural) return
       event.setCanceled(true)
       if (pl) {
+        try { punirQuebra(pl, pos) } catch (ep2) { }
         try {
           var now = Date.now()
           if (!DMZ.breakMsg[pl.name] || now - DMZ.breakMsg[pl.name] > 1500) {
@@ -2011,6 +2049,7 @@
     onBlockPlace: onBlockPlace,
     onRightClickBlock: onRightClickBlock,
     guardFire: guardFire,
+    punirQuebra: punirQuebra,
     queueWallAnim: queueWallAnim,
     stepAnims: stepAnims,
     structMats: MATS,
@@ -2107,7 +2146,7 @@
       try { stepAnims() } catch (ea) { DMZ.stats.err++ }
       try { drainPaintings(server) } catch (ep) { DMZ.stats.err++ }
       try { stepRemodel(server) } catch (er) { DMZ.stats.err++ }
-      if (tc % 40 === 0 && !stalled) { try { guardFire(server) } catch (ef) { DMZ.stats.err++ } }
+      if (tc % 20 === 0 && !stalled) { try { guardFire(server) } catch (ef) { DMZ.stats.err++ } }
 
       var players = server.getPlayerList().getPlayers()
       for (var fp = 0; fp < players.size(); fp++) {
