@@ -91,6 +91,18 @@ for y in range(1, ALT - 1):
         poe(0, y, z, cor, True)
         poe(W - 1, y, z, cor, True)
 
+# ------------------------------------------------------------------ portas --
+# a sala ocupa 2x2 celulas, entao as faces sul (z=23) e leste (x=23) dao em
+# corredor; norte/oeste dao na parede da celula vizinha (ficam de enfeite).
+for dx in range(10, 14):
+    for y in range(2, 6):
+        poe(dx, y, 0, 0, True)
+        poe(dx, y, H - 1, 0, True)
+for dz in range(10, 14):
+    for y in range(2, 6):
+        poe(0, y, dz, 0, True)
+        poe(W - 1, y, dz, 0, True)
+
 # -------------------------------------------------------------------- teto --
 for z in range(H):
     for x in range(W):

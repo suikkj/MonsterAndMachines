@@ -118,6 +118,19 @@ const lootOk = [...lv.bes.values()].filter((be) => {
 }).length;
 ok(lootOk >= 1, 'bau com a loot table de aniversario', lootOk + ' baus');
 
+// portas: sem isso a sala e' uma caixa fechada e ninguem entra
+const portas = [
+  [sala.ox + 11, y0 + 3, sala.oz], [sala.ox + 11, y0 + 3, sala.oz + 23],
+  [sala.ox, y0 + 3, sala.oz + 11], [sala.ox + 23, y0 + 3, sala.oz + 11],
+];
+const abertas = portas.filter(([x, y, z]) => {
+  const id = lv.blocks.get(x + ',' + y + ',' + z);
+  return !id || id === 'minecraft:air';
+}).length;
+ok(abertas === 4, 'quatro portas abertas na parede', abertas + '/4');
+const acimaPorta = lv.blocks.get((sala.ox + 11) + ',' + (y0 + 6) + ',' + sala.oz);
+ok(acimaPorta === 'minecraft:pink_concrete', 'parede continua acima da porta', acimaPorta || '-');
+
 const teto = lv.blocks.get((sala.ox + 5) + ',' + (y0 + 19) + ',' + (sala.oz + 5));
 ok(teto === 'minecraft:white_concrete', 'teto fechado', teto || '-');
 const lamp = [...lv.blocks.entries()].filter(([k, v]) => v === 'minecraft:sea_lantern');
