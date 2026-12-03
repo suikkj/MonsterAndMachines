@@ -27,11 +27,12 @@
     dormindo: {},
     chunk: {},
     proxFalsa: 0,
+    calmo: {}, mortes: {}, dim: {}, pos: {}, parado: {}, perseguindo: {}, corr: {}, agua: null,
     setor: {},
     visitas: {},
     visitaN: 0,
     proximo: {},
-    stats: { foot: 0, torch: 0, collapse: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, texto: 0, instavel: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
+    stats: { foot: 0, torch: 0, collapse: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, texto: 0, instavel: 0, calmaria: 0, relogio: 0, respiro: 0, perseguicao: 0, fita: 0, voltar: 0, aguasobe: 0, nadarEscuro: 0, correnteza: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
   }
   DMZ.horror = H
 
@@ -448,6 +449,22 @@
   var REPAINT_GAP = 6000      // 5 min
   var PLACA_GAP = 14400       // 12 min
   var TOCHA_GAP = 1200        // 1 tocha por minuto no maximo
+
+  // cooldown de cada evento novo, em ticks (nada aqui abaixo de 12 min)
+  var EV_CD = {
+    calmaria: 24000,      // 20 min
+    relogio: 30000,       // 25 min
+    respiro: 21600,       // 18 min
+    perseguicao: 36000,   // 30 min
+    fita: 27000,          // 22 min
+    voltar: 48000,        // 40 min
+    aguasobe: 60000,      // 50 min
+    nadarEscuro: 14400,   // 12 min
+    correnteza: 18000,    // 15 min
+    pingo: 200            // ambiencia do esgoto (nao e susto)
+  }
+  var CALMO_TICKS = 3600      // 3 min de silencio depois da calmaria
+  var CHEIA_TICKS = 1200      // 1 min com a agua cheia
   var ENTROU = 'ingressou na expedi\u00e7\u00e3o'
   var SAIU = 'desertou a expedi\u00e7\u00e3o'
 
@@ -546,6 +563,275 @@
     return true
   }
 
+  // ===================== eventos novos (cooldown longo) ===================
+  var SEW_WATER_FIX = null
+  var LANTERN_FIX = null
+
+  function waterState() {
+    if (!SEW_WATER_FIX) { try { SEW_WATER_FIX = A.stateOfSpec('minecraft:water') } catch (e) { SEW_WATER_FIX = null } }
+    return SEW_WATER_FIX
+  }
+  function lanternState() {
+    if (!LANTERN_FIX) { try { LANTERN_FIX = A.stateOfSpec('minecraft:lantern') } catch (e) { LANTERN_FIX = null } }
+    return LANTERN_FIX
+  }
+  function modH(a, b) { var r = a % b; return r < 0 ? r + b : r }
+  var AIR_FIX = null
+  function arState() {
+    if (!AIR_FIX) { try { AIR_FIX = A.stateOfSpec('minecraft:air') } catch (e) { AIR_FIX = null } }
+    return AIR_FIX
+  }
+  function inSewage(p) { return fOf(p.y) === -1 }
+  function molhado(l, p) {
+    var st = bst(l, Math.floor(p.x), Math.floor(p.y + 0.2), Math.floor(p.z))
+    if (!st) return false
+    var id = ''
+    try { id = String(st.getBlock().builtInRegistryHolder().key().location()) } catch (e) { return false }
+    return id.indexOf('water') >= 0
+  }
+
+  // ---------------------------------------------- calmaria (false calm) ----
+  function calmaria(l, p) {
+    var nm = nome(p)
+    H.calmo[nm] = H.t + CALMO_TICKS
+    var i
+    for (i = 0; i < 3; i++) {
+      later(i * 45, function () { snd(l, p.x, p.y, p.z, 'minecraft:block.note_block.chime', 0.3, 0.5) })
+    }
+    H.stats.calmaria++
+    return true
+  }
+
+  // ---------------------------------------------- relogio (tick/tock) ------
+  function relogio(l, p) {
+    var i
+    for (i = 0; i < 16; i++) {
+      later(Math.floor(i * i * 0.5) + i * 3, (function (k) {
+        return function () {
+          snd(l, p.x, p.y + 0.5, p.z, 'minecraft:block.note_block.hat', 0.45, k % 2 === 0 ? 1.9 : 1.3)
+        }
+      })(i))
+    }
+    H.stats.relogio++
+    return true
+  }
+
+  // ---------------------------------------------- respiro (silhueta) -------
+  function respiro(l, p) {
+    var dx = 0, dz = 1, look = null
+    try { look = p.getLookAngle() } catch (e) { look = null }
+    if (look) { dx = look.x; dz = look.z }
+    var t = Math.sqrt(dx * dx + dz * dz)
+    if (!t) { dx = 0; dz = 1; t = 1 }
+    var i
+    for (i = 0; i < 3; i++) {
+      later(i * 26, (function (k) {
+        return function () {
+          snd(l, p.x - (dx / t) * 2.5, p.y + 0.4, p.z - (dz / t) * 2.5,
+            'minecraft:entity.warden.ambient', 0.3 + k * 0.05, 0.55)
+        }
+      })(i))
+    }
+    H.stats.respiro++
+    return true
+  }
+
+  // ---------------------------------------------- perseguicao (null chase) --
+  function perseguicao(l, p) {
+    var nm = nome(p)
+    if (H.perseguindo[nm]) return false
+    H.perseguindo[nm] = H.t + 420
+    var i
+    for (i = 0; i < 22; i++) {
+      later(i * 9, (function (k) {
+        return function () {
+          snd(l, p.x - 4, p.y, p.z, 'minecraft:block.gravel.step', 0.85, 0.8 + k * 0.025)
+          if (k % 4 === 0) snd(l, p.x, p.y, p.z, 'horror_element_mod:heart_beating', 0.55, 1.0 + k * 0.015)
+        }
+      })(i))
+      if (i % 5 === 0) {
+        later(i * 9, (function () {
+          return function () {
+            try { A.shiftOneWall(A.srvOf ? A.srvOf(l) : l.getServer(), l, p, 'close') } catch (e) { }
+          }
+        })())
+      }
+    }
+    later(430, function () {
+      H.perseguindo[nm] = 0
+      snd(l, p.x, p.y, p.z, 'horror_element_mod:screamer', 0.6, 1.0)
+    })
+    H.stats.perseguicao++
+    return true
+  }
+
+  // ---------------------------------------------- fita (tape hiss) --------
+  function fita(l, p) {
+    snd(l, p.x, p.y, p.z, 'minecraft:block.fire.ambient', 0.35, 0.55)
+    snd(l, p.x, p.y, p.z, 'minecraft:ambient.cave', 0.3, 0.45)
+    H.stats.fita++
+    return true
+  }
+
+  // ---------------------------------------------- esgoto: pingos ----------
+  function pingo(l, p) {
+    var x = p.x + (Math.random() - 0.5) * 16
+    var z = p.z + (Math.random() - 0.5) * 16
+    snd(l, x, -18, z, 'minecraft:block.pointed_dripstone.drip_water', 0.5, 0.9)
+    snd(l, x, -20, z, 'minecraft:block.water.ambient', 0.25, 0.7)
+    return true
+  }
+
+  // ---------------------------------------------- agua que sobe -----------
+  function aguasobe(l, p) {
+    if (H.agua) return false
+    var agua = waterState()
+    if (!agua) return false
+    var px = Math.floor(p.x)
+    var pz = Math.floor(p.z)
+    var R = 9
+    var yTop = -1
+    var y0 = -20
+    var SUBIDA = 8          // 8 ticks por camada (~7,5 s para encher)
+    var DESCIDA = 6         // 6 ticks por camada
+    var est = { x: px, z: pz, porCamada: {}, total: 0 }
+    H.agua = est
+    var camadas = []
+    var y
+    for (y = y0; y <= yTop; y++) camadas.push(y)
+    var n = camadas.length
+    var i
+    for (i = 0; i < n; i++) {
+      later(i * SUBIDA, (function (yy) {
+        return function () {
+          var x, z, st
+          var marcas = []
+          for (x = px - R; x <= px + R; x++) {
+            for (z = pz - R; z <= pz + R; z++) {
+              st = bst(l, x, yy, z)
+              if (!st || !(st.isAir && st.isAir())) continue
+              marcas.push([x, z])
+              try { l.setBlock(new BP(x, yy, z), agua, 3) } catch (e) { }
+            }
+          }
+          est.porCamada[yy] = marcas
+          est.total += marcas.length
+          snd(l, px, yy, pz, 'minecraft:item.bucket.empty', 0.6, 0.5 + (yy - y0) * 0.02)
+        }
+      })(camadas[i]))
+    }
+    // 1 minuto cheio, depois desce camada por camada, de cima para baixo
+    later(n * SUBIDA + CHEIA_TICKS, function () {
+      if (H.agua !== est) return
+      var k
+      for (k = 0; k < n; k++) {
+        later(k * DESCIDA, (function (yy) {
+          return function () {
+            var marcas = est.porCamada[yy] || []
+            var ar = arState()
+            var q
+            if (!ar) return
+            for (q = 0; q < marcas.length; q++) {
+              try { l.setBlock(new BP(marcas[q][0], yy, marcas[q][1]), ar, 3) } catch (e) { }
+            }
+            snd(l, px, yy, pz, 'minecraft:block.water.ambient', 0.4, 0.6)
+          }
+        })(camadas[n - 1 - k]))
+      }
+      later(n * DESCIDA + 40, function () {
+        snd(l, px, y0, pz, 'minecraft:item.bucket.fill', 0.8, 0.45)
+        if (H.agua === est) H.agua = null
+      })
+    })
+    H.stats.aguasobe++
+    return true
+  }
+
+  // ---------------------------------------------- nadar no escuro ---------
+  function nadarEscuro(l, p) {
+    var lant = lanternState()
+    if (!lant) return false
+    var px = Math.floor(p.x), pz = Math.floor(p.z)
+    var x, y, z, st, id
+    var apagadas = []
+    for (x = px - 8; x <= px + 8; x++) {
+      for (z = pz - 8; z <= pz + 8; z++) {
+        for (y = -22; y <= -1; y++) {
+          st = bst(l, x, y, z)
+          if (!st) continue
+          try { id = String(st.getBlock().builtInRegistryHolder().key().location()) } catch (e) { continue }
+          if (id !== 'minecraft:lantern') continue
+          var arL = arState()
+          if (!arL) return false
+          apagadas.push([x, y, z])
+          try { l.setBlock(new BP(x, y, z), arL, 3) } catch (e2) { }
+        }
+      }
+    }
+    if (!apagadas.length) return false
+    later(360, function () {
+      var q
+      for (q = 0; q < apagadas.length; q++) {
+        try { l.setBlock(new BP(apagadas[q][0], apagadas[q][1], apagadas[q][2]), lant, 3) } catch (e3) { }
+      }
+    })
+    H.stats.nadarEscuro++
+    return true
+  }
+
+  // ---------------------------------------------- correnteza --------------
+  function correnteza(l, p) {
+    var nm = nome(p)
+    if (H.corr[nm]) return false
+    H.corr[nm] = true
+    var dir = Math.random() < 0.5 ? 1 : -1
+    var i
+    for (i = 0; i < 30; i++) {
+      later(i * 2, (function () {
+        return function () {
+          var bx = Math.floor(p.x), bz = Math.floor(p.z)
+          var canalZ = modH(bx, 12) >= 4 && modH(bx, 12) <= 6
+          var nx = canalZ ? p.x : p.x + dir * 0.55
+          var nz = canalZ ? p.z + dir * 0.55 : p.z
+          if (!ar(l, Math.floor(nx), Math.floor(p.y), Math.floor(nz))) return
+          if (!ar(l, Math.floor(nx), Math.floor(p.y) + 1, Math.floor(nz))) return
+          try { p.teleportTo(nx, p.y, nz) } catch (e) { }
+        }
+      })())
+    }
+    later(64, function () { H.corr[nm] = false })
+    H.stats.correnteza++
+    return true
+  }
+
+  // ---------------------------------------------- welcome back ------------
+  function placaLivre(l, p, l1, l2, l3, l4, cor) {
+    var s = srv(l)
+    if (!s) return false
+    var x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z)
+    if (!ar(l, x, y, z) || !solido(l, x, y - 1, z)) return false
+    cmd(s, 'execute in ' + DMZ_DIM + ' run setblock ' + x + ' ' + y + ' ' + z + ' minecraft:oak_sign')
+    cmd(s, 'execute in ' + DMZ_DIM + ' run data merge block ' + x + ' ' + y + ' ' + z +
+      ' {front_text:{color:"' + (cor || 'dark_red') + '",has_glowing_text:1b,messages:[' +
+      j1(l1) + ',' + j1(l2) + ',' + j1(l3) + ',' + j1(l4) + ']}}')
+    return true
+  }
+
+  function boasVindas(l, p) {
+    var nm = nome(p)
+    var m = H.mortes[nm]
+    if (!m) return false
+    if (!cdOk('voltar_' + nm, EV_CD.voltar)) return false
+    var ok = placaLivre(l, p, 'Bem-vindo de volta', corta(nomeFake(p), 15),
+      'voce morreu no', 'dia ' + m.dia)
+    if (!ok) return false
+    delete H.mortes[nm]
+    snd(l, p.x, p.y, p.z, 'horror_element_mod:heart_beating', 0.5, 0.8)
+    try { p.tell(Text.literal('§8O labirinto notou que voce voltou.')) } catch (e) { }
+    H.stats.voltar++
+    return true
+  }
+
   // ------------------------------------------------------- 8. sustos leves ---
   function susto(nomeEv, l, p, f) {
     H.stats.eventos++
@@ -609,6 +895,16 @@
     }
     if (nomeEv === 'desaba') { if (desabar(l, p, f)) snd(l, p.x, p.y, p.z, 'minecraft:entity.generic.explode', 0.5, 0.5); return }
     if (nomeEv === 'texto') { textoCorrompido(l, p); return }
+    if (nomeEv === 'calmaria') { calmaria(l, p); return }
+    if (nomeEv === 'relogio') { relogio(l, p); return }
+    if (nomeEv === 'respiro') { respiro(l, p); return }
+    if (nomeEv === 'perseguicao') { perseguicao(l, p); return }
+    if (nomeEv === 'fita') { fita(l, p); return }
+    if (nomeEv === 'pingo') { pingo(l, p); return }
+    if (nomeEv === 'aguasobe') { aguasobe(l, p); return }
+    if (nomeEv === 'nadarEscuro') { nadarEscuro(l, p); return }
+    if (nomeEv === 'correnteza') { correnteza(l, p); return }
+    if (nomeEv === 'voltar') { boasVindas(l, p); return }
     if (nomeEv === 'instavel') { instabilidade(l, p); return }
     if (nomeEv === 'lampada') { lampadaEstoura(l, p, f); return }
     if (nomeEv === 'placa') { placa(l, p); return }
@@ -643,15 +939,18 @@
 
   function poolDe(f, setor) {
     var pool = ['foot', 'foot', 'amb', 'amb']
-    if (f === 0) { pool.push('kids', 'foot', 'separar'); }
-    if (f === 1) { pool.push('heart', 'repaint', 'repaint', 'kids', 'amb', 'instavel'); }
-    if (f === 2) { pool.push('janela', 'cego', 'repaint', 'heart', 'separar', 'texto'); }
-    if (f === 3) { pool.push('escuro', 'voz', 'gaoler', 'escuro', 'cego', 'texto', 'instavel'); }
-    if (f === 4) { pool.push('refaz'); }
+    if (f === 0) { pool.push('kids', 'foot', 'separar', 'relogio', 'fita'); }
+    if (f === 1) { pool.push('heart', 'repaint', 'repaint', 'kids', 'amb', 'instavel', 'relogio', 'respiro'); }
+    if (f === 2) { pool.push('janela', 'cego', 'repaint', 'heart', 'separar', 'texto', 'respiro', 'calmaria'); }
+    if (f === 3) { pool.push('escuro', 'voz', 'gaoler', 'escuro', 'cego', 'texto', 'instavel', 'respiro', 'calmaria'); }
+    if (f === 4) { pool.push('refaz', 'respiro', 'calmaria'); }
     if (f === 4) { pool.push('voz', 'amb', 'foot', 'janela'); }
     if (f === 5) { pool.push('desaba', 'desaba', 'foot', 'heart', 'refaz'); }
     if (f >= 6) { pool.push('desaba', 'escuro', 'voz', 'heart', 'refaz'); }
     if (f === CFG.lampFloor) { pool.push('lampada', 'lampada'); }
+    if (f === -1) {                       // esgoto tem pool proprio
+      pool = ['pingo', 'pingo', 'pingo', 'amb', 'nadarEscuro', 'correnteza', 'aguasobe', 'respiro']
+    }
     // setores: perto da entrada o susto e raro e leve; longe, pesado
     if (setor === 0) {
       pool = ['foot', 'amb', 'amb', 'heart', 'foot']
@@ -671,6 +970,7 @@
     if (!server) return
     var ps = players(server)
     var i, p, l, nm, f
+    var gh = H.t
     for (i = 0; i < ps.length; i++) {
       p = ps[i]
       if (!p) continue
@@ -689,6 +989,30 @@
 
       f = fOf(p.y)
       try { visitaChunk(l, p) } catch (e) { console.error('[Horror] placa: ' + e) }
+      // ambiencia do esgoto (pingos), independente do diretor de sustos
+      if (f === -1 && gh % 200 === 0) { try { pingo(l, p) } catch (e) { } }
+      // "welcome back": entrou na dimensao com uma morte pendente
+      try {
+        var dimAgora = String(l.dimension)
+        if (H.dim[nm] !== dimAgora) {
+          H.dim[nm] = dimAgora
+          boasVindas(l, p)
+        }
+      } catch (e) { }
+      // parado ha 30 s -> chiado de fita
+      try {
+        var px0 = Math.floor(p.x), pz0 = Math.floor(p.z), py0 = Math.floor(p.y)
+        var ult = H.pos[nm]
+        if (!ult || ult[0] !== px0 || ult[1] !== py0 || ult[2] !== pz0) {
+          H.pos[nm] = [px0, py0, pz0]
+          H.parado[nm] = 0
+        } else {
+          H.parado[nm] = (H.parado[nm] | 0) + 20
+          if (H.parado[nm] >= 600 && cdOk('fita_' + nm, EV_CD.fita)) fita(l, p)
+        }
+      } catch (e) { }
+      // calmaria: nada acontece com esse jogador por 3 min
+      if (H.t < (H.calmo[nm] || 0)) continue
       var prox = H.proximo[nm] || 0
       if (H.t < prox) continue
       // sem spam: 1.5-3.5 min por jogador, e nunca dois eventos em 45 s no servidor
@@ -724,13 +1048,15 @@
     if (!H.jobs.length) return
     var keep = []
     var i, j
-    for (i = 0; i < H.jobs.length; i++) {
-      j = H.jobs[i]
+    var fila = H.jobs
+    H.jobs = []                    // jobs agendados DENTRO de um job vao para ca
+    for (i = 0; i < fila.length; i++) {
+      j = fila[i]
       if (H.t >= j.at) {
         try { j.fn() } catch (e) { console.error('[Horror] job: ' + e) }
       } else keep.push(j)
     }
-    H.jobs = keep
+    H.jobs = keep.concat(H.jobs)
   }
 
   // ----------------------------------------------------------- comandos -----
@@ -785,6 +1111,16 @@
           .then(C.literal('escuro').executes(function (ctx) { return testCmd(ctx, 'escuro') }))
           .then(C.literal('desaba').executes(function (ctx) { return testCmd(ctx, 'desaba') }))
           .then(C.literal('repaint').executes(function (ctx) { return testCmd(ctx, 'repaint') }))
+          .then(C.literal('calmaria').executes(function (ctx) { return testCmd(ctx, 'calmaria') }))
+          .then(C.literal('relogio').executes(function (ctx) { return testCmd(ctx, 'relogio') }))
+          .then(C.literal('respiro').executes(function (ctx) { return testCmd(ctx, 'respiro') }))
+          .then(C.literal('perseguicao').executes(function (ctx) { return testCmd(ctx, 'perseguicao') }))
+          .then(C.literal('fita').executes(function (ctx) { return testCmd(ctx, 'fita') }))
+          .then(C.literal('pingo').executes(function (ctx) { return testCmd(ctx, 'pingo') }))
+          .then(C.literal('aguasobe').executes(function (ctx) { return testCmd(ctx, 'aguasobe') }))
+          .then(C.literal('nadarEscuro').executes(function (ctx) { return testCmd(ctx, 'nadarEscuro') }))
+          .then(C.literal('correnteza').executes(function (ctx) { return testCmd(ctx, 'correnteza') }))
+          .then(C.literal('voltar').executes(function (ctx) { return testCmd(ctx, 'voltar') }))
           .then(C.literal('texto').executes(function (ctx) { return testCmd(ctx, 'texto') }))
           .then(C.literal('instavel').executes(function (ctx) { return testCmd(ctx, 'instavel') }))
           .then(C.literal('lampada').executes(function (ctx) { return testCmd(ctx, 'lampada') }))
@@ -797,6 +1133,19 @@
   })
 
   // ------------------------------------------------------------- eventos ----
+  // morte no labirinto fica anotada: o proximo "welcome back" usa a data
+  var DeathEvent = Java.loadClass('net.neoforged.neoforge.event.entity.living.LivingDeathEvent')
+  NativeEvents.onEvent(DeathEvent, function (event) {
+    try {
+      var ent = event.getEntity()
+      if (!ent || !isDream(ent.level)) return
+      var nm = nome(ent)
+      var dia = 0
+      try { dia = Math.floor(ent.level.getDayTime() / 24000) } catch (e) { }
+      H.mortes[nm] = { dia: dia }
+    } catch (e) { }
+  })
+
   var PlaceEvent = Java.loadClass('net.neoforged.neoforge.event.level.BlockEvent$EntityPlaceEvent')
   NativeEvents.onEvent(PlaceEvent, function (event) {
     try {
@@ -821,6 +1170,7 @@
     try { diretor(event.server) } catch (e) { console.error('[Horror] diretor: ' + e) }
   })
 
+  H.evCd = EV_CD
   H.test = susto          // usado pelos testes automatizados
 
   console.info('[Horror] carregado — /horror on|off|status|test <evento>')
