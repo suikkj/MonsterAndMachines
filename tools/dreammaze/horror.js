@@ -27,6 +27,7 @@
     dormindo: {},
     chunk: {},
     proxFalsa: 0,
+    log: [],
     calmo: {}, mortes: {}, dim: {}, pos: {}, parado: {}, perseguindo: {}, corr: {}, agua: null,
     setor: {},
     visitas: {},
@@ -835,6 +836,10 @@
   // ------------------------------------------------------- 8. sustos leves ---
   function susto(nomeEv, l, p, f) {
     H.stats.eventos++
+    try {
+      H.log.push(nomeEv)
+      if (H.log.length > 400) H.log.splice(0, 200)
+    } catch (e) { }
     if (nomeEv === 'foot') { passoAtras(l, p); return }
     if (nomeEv === 'amb') {
       snd(l, p.x + (Math.random() - 0.5) * 26, p.y, p.z + (Math.random() - 0.5) * 26, 'minecraft:ambient.cave', 0.7, 0.9)
@@ -942,11 +947,11 @@
     if (f === 0) { pool.push('kids', 'foot', 'separar', 'relogio', 'fita'); }
     if (f === 1) { pool.push('heart', 'repaint', 'repaint', 'kids', 'amb', 'instavel', 'relogio', 'respiro'); }
     if (f === 2) { pool.push('janela', 'cego', 'repaint', 'heart', 'separar', 'texto', 'respiro', 'calmaria'); }
-    if (f === 3) { pool.push('escuro', 'voz', 'gaoler', 'escuro', 'cego', 'texto', 'instavel', 'respiro', 'calmaria'); }
+    if (f === 3) { pool.push('escuro', 'voz', 'gaoler', 'escuro', 'cego', 'texto', 'instavel', 'respiro', 'calmaria', 'perseguicao'); }
     if (f === 4) { pool.push('refaz', 'respiro', 'calmaria'); }
     if (f === 4) { pool.push('voz', 'amb', 'foot', 'janela'); }
-    if (f === 5) { pool.push('desaba', 'desaba', 'foot', 'heart', 'refaz'); }
-    if (f >= 6) { pool.push('desaba', 'escuro', 'voz', 'heart', 'refaz'); }
+    if (f === 5) { pool.push('desaba', 'desaba', 'foot', 'heart', 'refaz', 'perseguicao'); }
+    if (f >= 6) { pool.push('desaba', 'escuro', 'voz', 'heart', 'refaz', 'perseguicao'); }
     if (f === CFG.lampFloor) { pool.push('lampada', 'lampada'); }
     if (f === -1) {                       // esgoto tem pool proprio
       pool = ['pingo', 'pingo', 'pingo', 'amb', 'nadarEscuro', 'correnteza', 'aguasobe', 'respiro']
