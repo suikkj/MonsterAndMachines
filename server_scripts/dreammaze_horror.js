@@ -29,6 +29,7 @@
     proxFalsa: 0,
     setor: {},
     visitas: {},
+    visitaN: 0,
     proximo: {},
     stats: { foot: 0, torch: 0, collapse: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
   }
@@ -390,12 +391,14 @@
     var nm = nome(p)
     var cx = Math.floor(p.x) >> 4
     var cz = Math.floor(p.z) >> 4
-    var k = cx + ',' + cz
+    var k = cx + ',' + cz + ',' + fOf(p.y)     // visita e' por (chunk, andar)
     var ant = H.chunk[nm]
     if (ant === k) return
     H.chunk[nm] = k
+    if (H.visitaN > 4000) { H.visitas = {}; H.visitaN = 0 }   // nao cresce sem fim
     var n = H.visitas[k] || 0
     H.visitas[k] = n + 1
+    H.visitaN = (H.visitaN | 0) + 1
     if (n === 0) return                       // primeira vez: nada
     if (Math.random() * 100 >= VISITA_CHANCE) return
     if (!cdOk('placa_' + nm, PLACA_GAP)) return
@@ -410,7 +413,6 @@
   var EV_MIN = 1800           // 90 s entre eventos de um mesmo jogador
   var EV_MAX = 4200           // 210 s
   var GAP_GLOBAL = 900        // 45 s entre QUALQUER evento, no servidor todo
-  var SLEAR_GAP = 6000        // 5 min por par de jogadores
   var REFAZ_GAP = 9600        // 8 min
   var REPAINT_GAP = 6000      // 5 min
   var PLACA_GAP = 14400       // 12 min

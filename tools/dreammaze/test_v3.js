@@ -28,9 +28,11 @@ for (const r of JSON.parse(fs.readFileSync(__dirname + '/rooms_data.json', 'utf8
     if (!registry[base]) registry[base] = { air: base === 'minecraft:air' };
   }
 }
+for (const id of ['minecraft:fire', 'minecraft:soul_fire', 'minecraft:lava', 'minecraft:flowing_lava'])
+  if (!registry[id]) registry[id] = { air: false };
 const stateCache = {};
 function makeState(id) {
-  return { id, isAir() { return !!registry[id].air; }, getBlock() { return { id }; }, defaultBlockState() { return this; } };
+  return { id, isAir() { return !!(registry[id] && registry[id].air); }, getBlock() { return { id }; }, defaultBlockState() { return this; } };
 }
 class FakePos { constructor(x, y, z) { this.x = x | 0; this.y = y | 0; this.z = z | 0; } }
 const loaded = {};
@@ -125,7 +127,7 @@ console.log('\n3) construcao: material aparece no chunk');
   const level = {
     dimension: 'x',
     setBlock(p, s) { blocks.set(p.x + ',' + p.y + ',' + p.z, s.id); return true; },
-    getBlockState(p) { const id = blocks.get(p.x + ',' + p.y + ',' + p.z); return id ? makeState(id) : stateCache['minecraft:air']; },
+    getBlockState(p) { const id = blocks.get(p.x + ',' + p.y + ',' + p.z); return id ? makeState(id) : makeState('minecraft:air'); },
   };
   A.buildFloor(level, 3, 3, 3);
   const yy = 3 * FPITCH + PLATE + 1;
@@ -183,7 +185,7 @@ console.log('\n4b) punicao por tentar quebrar a estrutura');
       if (id) return makeState(id);
       const ff = Math.floor(p.y / FPITCH);          // piso solido de cada andar
       if (p.y <= ff * FPITCH + 1) return stateCache['minecraft:stone_bricks'];
-      return stateCache['minecraft:air'];
+      return makeState('minecraft:air');
     },
     playSound() { },
   };
@@ -232,7 +234,7 @@ console.log('\n4c) fogo e lava nao sobrevivem no labirinto');
   const level = {
     dimension: dim,
     setBlock(p, st) { blocos.set(p.x + ',' + p.y + ',' + p.z, st.id); return true; },
-    getBlockState(p) { const k = p.x + ',' + p.y + ',' + p.z; const id = blocos.get(k); return id ? makeState(id) : stateCache['minecraft:air']; },
+    getBlockState(p) { const k = p.x + ',' + p.y + ',' + p.z; const id = blocos.get(k); return id ? makeState(id) : makeState('minecraft:air'); },
   };
   const pl = { x: 10.5, y: y0, z: 10.5, level };
   const lista = { size: () => 1, get: () => pl, iterator() { return { hasNext: () => false, next: () => null }; } };
@@ -252,7 +254,7 @@ console.log('\n4d) paredes movedicas');
   const level = {
     dimension: dim,
     setBlock() { return true; },
-    getBlockState() { return stateCache['minecraft:air']; },
+    getBlockState() { return makeState('minecraft:air'); },
     playSound() { },
   };
   const srv = { runCommandSilent() { return 1; } };
@@ -270,9 +272,13 @@ console.log('\n4d) paredes movedicas');
   ok(DMZ.anims.length === 0, 'nenhuma animacao no andar 5', DMZ.anims.length + ' animacoes');
 
   const p0 = mkP('W0', 0);
-  let fechou = false;
-  for (let i = 0; i < 40 && !fechou; i++) fechou = A.shiftOneWall(srv, level, p0, 'close');
-  ok(fechou, 'andar 1 fecha parede', DMZ.anims.length + ' animacoes');
+  let aresta = null;
+  for (let i = 0; i < 40 && !aresta; i++) aresta = A.shiftOneWall(srv, level, p0, 'close');
+  ok(!!aresta, 'andar 1 fecha parede', Array.isArray(aresta) ? aresta.join(',') : String(aresta));
+  if (Array.isArray(aresta)) {
+    ok(A.flipEdge(srv, level, p0, aresta[0], aresta[1], aresta[2], aresta[3], aresta[4], aresta[5], true),
+      'flipEdge reabre exatamente a aresta fechada', 'ok');
+  } else ok(false, 'flipEdge reabre exatamente a aresta fechada', 'sem aresta');
   const modsAntes = Object.keys(DMZ.mods).length;
   let abriu = false;
   for (let i = 0; i < 80 && !abriu; i++) abriu = A.shiftOneWall(srv, level, p0, 'open');
@@ -305,7 +311,7 @@ console.log('\n5) /dreammaze remodel (refazer com animacao)');
   const level = {
     dimension: 'x',
     setBlock(p, s) { blocks.set(p.x + ',' + p.y + ',' + p.z, s.id); return true; },
-    getBlockState(p) { const id = blocks.get(p.x + ',' + p.y + ',' + p.z); return id ? makeState(id) : stateCache['minecraft:air']; },
+    getBlockState(p) { const id = blocks.get(p.x + ',' + p.y + ',' + p.z); return id ? makeState(id) : makeState('minecraft:air'); },
   };
   A.paintChunkLayer(level, 0, 0, 0, 0);
   const y0 = 0 * FPITCH + PLATE;
@@ -326,7 +332,7 @@ console.log('\n6) dois blocos entre andares, cada um do dono certo');
   const level = {
     dimension: 'x',
     setBlock(p, s) { blocks.set(p.x + ',' + p.y + ',' + p.z, s.id); return true; },
-    getBlockState(p) { const id = blocks.get(p.x + ',' + p.y + ',' + p.z); return id ? makeState(id) : stateCache['minecraft:air']; },
+    getBlockState(p) { const id = blocks.get(p.x + ',' + p.y + ',' + p.z); return id ? makeState(id) : makeState('minecraft:air'); },
   };
   A.buildFloor(level, 40, 40, 1);   // andar 2 (bookshelf) no chunk 40,40
   const PEDRA = new Set(['minecraft:stone_bricks', 'minecraft:mossy_stone_bricks', 'minecraft:cracked_stone_bricks']);
@@ -395,7 +401,7 @@ console.log('\n7) fogo nao pega nas bookshelfs (andar 2)');
   const level = {
     dimension: dim,
     setBlock(p, s) { blocks.set(p.x + ',' + p.y + ',' + p.z, s.id); return true; },
-    getBlockState(p) { const id = blocks.get(p.x + ',' + p.y + ',' + p.z); return id ? makeState(id) : stateCache['minecraft:air']; },
+    getBlockState(p) { const id = blocks.get(p.x + ',' + p.y + ',' + p.z); return id ? makeState(id) : makeState('minecraft:air'); },
   };
   const yf = 1 * FPITCH + PLATE + 1;
   for (const [dx, dz] of [[0, 0], [3, -2], [-5, 4]]) {
@@ -418,7 +424,7 @@ console.log('8) animacao: parede fechando de CIMA pra baixo');
   const level = {
     dimension: 'x',
     setBlock(p) { painted.push(p.y); return true; },
-    getBlockState() { return stateCache['minecraft:air']; },
+    getBlockState() { return makeState('minecraft:air'); },
     playSound() {},
   };
   const f = 2;

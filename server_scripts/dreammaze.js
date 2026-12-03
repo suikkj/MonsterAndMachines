@@ -1237,6 +1237,21 @@
     DMZ.anims = keep
   }
 
+  // aplica um estado de aresta: open=true abre, open=false fecha
+  function flipEdge(server, level, player, tx, tz, pf, axis, i, j, open) {
+    var bits = effBits(tx, tz, pf)
+    var test = bits.slice(0)
+    setEdge(test, axis, i, j, open)
+    if (!tileConnected(test)) return false        // nunca isola area
+    setEdge(bits, axis, i, j, open)
+    queueWallAnim(level, tx, tz, pf, axis, i, j, !open)
+    DMZ.mods[modKey(tx, tz, pf, axis, i, j)] = open ? 1 : 0
+    DMZ.dirty = true
+    DMZ.eff[tx + '|' + tz + '|' + pf] = null
+    effects(server, player, Math.floor(player.x), player.y, Math.floor(player.z), open)
+    return true
+  }
+
   function shiftOneWall(server, level, player, forcar) {
     var px = Math.floor(player.x)
     var pz = Math.floor(player.z)
@@ -1265,20 +1280,12 @@
         if (axis === 'N' && (inRoom(rs, wx + meio, wz) || inRoom(rs, wx + CELLP - 1, wz))) continue
       }
       var isSeam = (axis === 'W' && i === 0) || (axis === 'N' && j === 0)
-      var target = !edgeOpen(bits, axis, i, j)
-      if (forcar === 'close' && !target) continue      // so fecha o que esta aberto
-      if (forcar === 'open' && target) continue        // so abre o que esta fechado
-      if (isSeam && !target) continue          // emenda nunca fecha
-      var test = bits.slice(0)
-      setEdge(test, axis, i, j, target)
-      if (!tileConnected(test)) continue       // nunca isola area
-      setEdge(bits, axis, i, j, target)
-      queueWallAnim(level, tx, tz, pf, axis, i, j, !target)
-      DMZ.mods[modKey(tx, tz, pf, axis, i, j)] = target ? 1 : 0
-      DMZ.dirty = true
-      DMZ.eff[tx + '|' + tz + '|' + pf] = null
-      effects(server, player, px, player.y, pz, target)
-      return true
+      var open = !edgeOpen(bits, axis, i, j)
+      if (forcar === 'close' && open) continue         // so fecha o que esta aberto
+      if (forcar === 'open' && !open) continue         // so abre o que esta fechado
+      if (isSeam && !open) continue                    // emenda nunca fecha
+      if (!flipEdge(server, level, player, tx, tz, pf, axis, i, j, open)) continue
+      return [tx, tz, pf, axis, i, j]
     }
     return false
   }
@@ -1392,7 +1399,9 @@
         for (z = pz - 10; z <= pz + 10; z++) {
           for (y = y0; y <= y1; y++) {
             st = lvl.getBlockState(new BP(x, y, z))
-            if (st != null && FIRE_IDS[blockIdOf(st)]) {
+            if (st == null) continue
+            if (st.isAir && st.isAir()) continue
+            if (FIRE_IDS[blockIdOf(st)]) {
               lvl.setBlock(new BP(x, y, z), AIR, 2)
               n++
             }
@@ -1475,12 +1484,13 @@
       var id = blockIdOf(event.getState())
       // estrutura = material do gerador OU posicao do gerador/sala
       var estrutural = !!MATS[id]
+      var incerto = false
       if (!estrutural) {
-        try { estrutural = isStructurePos(pos.x, pos.y, pos.z) } catch (ep) { estrutural = true }
+        try { estrutural = isStructurePos(pos.x, pos.y, pos.z) } catch (ep) { estrutural = true; incerto = true }
       }
       if (!estrutural) return
       event.setCanceled(true)
-      if (pl) {
+      if (pl && !incerto) {          // na duvida protege, mas nao pune
         try { punirQuebra(pl, pos) } catch (ep2) { }
         try {
           var now = Date.now()
@@ -2054,6 +2064,7 @@
     onBlockPlace: onBlockPlace,
     onRightClickBlock: onRightClickBlock,
     guardFire: guardFire,
+    flipEdge: flipEdge,
     punirQuebra: punirQuebra,
     queueWallAnim: queueWallAnim,
     stepAnims: stepAnims,
@@ -2154,7 +2165,10 @@
         for (var qi = 0; qi < DMZ.reopenQ.length; qi++) {
           var jq = DMZ.reopenQ[qi]
           if (tc >= jq.at) {
-            for (var qj = 0; qj < jq.n; qj++) { try { shiftOneWall(server, jq.lvl, jq.pl, 'open') } catch (eq) { } }
+            for (var qj = 0; qj < jq.ed.length; qj++) {
+              var ed2 = jq.ed[qj]
+              try { flipEdge(server, jq.lvl, jq.pl, ed2[0], ed2[1], ed2[2], ed2[3], ed2[4], ed2[5], true) } catch (eq) { }
+            }
           } else fq.push(jq)
         }
         DMZ.reopenQ = fq
@@ -2188,12 +2202,15 @@
           // nao gasta a vez num andar onde parede nao se mexe
           var fpl2 = Math.floor((pl.y - PLATE) / FPITCH)
           if (fpl2 === NARROW_FLOOR) continue
-          var feitos = 0
-          for (var q = 0; q < SHIFT_WAVE; q++) { if (shiftOneWall(server, pl.level, pl, 'close')) feitos++ }
-          if (!feitos) continue
-          // reabre as mesmas tantas 5 s depois: o efeito e' fechar e abrir
+          var fechadas = []
+          for (var q = 0; q < SHIFT_WAVE; q++) {
+            var ed = shiftOneWall(server, pl.level, pl, 'close')
+            if (ed) fechadas.push(ed)
+          }
+          if (!fechadas.length) continue
+          // reabre EXATAMENTE as mesmas arestas 5 s depois
           if (!DMZ.reopenQ) DMZ.reopenQ = []
-          DMZ.reopenQ.push({ at: tc + SHIFT_REOPEN, lvl: pl.level, pl: pl, n: feitos })
+          DMZ.reopenQ.push({ at: tc + SHIFT_REOPEN, lvl: pl.level, pl: pl, ed: fechadas })
           DMZ.session[pl.name] = tc
         } catch (e) { console.error('[DreamMaze] shift: ' + e) }
       }
