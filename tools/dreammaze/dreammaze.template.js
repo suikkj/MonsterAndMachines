@@ -1427,7 +1427,9 @@
     var rpal = ROOMS_DEF[rmi].palette
     for (mi = 0; mi < rpal.length; mi++) {
       var rid = String(rpal[mi]).split('[')[0]
-      if (rid !== 'minecraft:air') MATS[rid] = 1
+      // tronco/folha das salas NAO protegem: as arvores do andar da caverna
+      // precisam continuar quebraveis
+      if (rid !== 'minecraft:air' && rid !== 'minecraft:oak_log' && rid !== 'minecraft:oak_leaves') MATS[rid] = 1
     }
   }
 

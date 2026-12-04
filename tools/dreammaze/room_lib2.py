@@ -11,8 +11,8 @@ Diferencas da v1 (que gerou salas feias):
 import random
 
 W = H = 24
-ALT = 20
-CEU = ALT - 2          # teto visivel (ALT-1 fica ar, escondido sob a laje)
+ALT = 20               # altura do volume que a sala ocupa (fixo: cabe na laje)
+ALT_PADRAO = 11        # pe-direito: 10 de ar + teto. Acima disso enche de parede
 PISO_Y = 0
 MOVEL_Y = 1
 
@@ -35,7 +35,7 @@ class Sala(object):
                  piso='minecraft:stone_bricks', piso2=None,
                  parede='minecraft:stone_bricks', filete=None,
                  teto='minecraft:stone_bricks', luz='minecraft:lantern',
-                 loot=None):
+                 loot=None, altura=ALT_PADRAO, tapete=None, mecanico=False):
         self.id = rid
         self.floor = floor
         self.peso = peso
@@ -46,6 +46,9 @@ class Sala(object):
         self.teto = teto
         self.luz = luz
         self.loot = loot or {}
+        self.altura = max(6, min(ALT - 2, altura))
+        self.tapete = tapete
+        self.mecanico = mecanico
         self.chao = []       # (x, y, z, spec)
         self.parede_p = []   # (x, y, z, spec)
         self.susp = []       # (x, z, spec)
@@ -111,6 +114,7 @@ def monta(sala, seed=11):
     i_fil = idx(full(sala.filete))
     i_teto = idx(full(sala.teto))
     i_luz = idx(full(sala.luz))
+    CEU = sala.altura
 
     def poe(x, y, z, i, sobrescreve=True):
         if 0 <= x < W and 0 <= y < ALT and 0 <= z < H:
@@ -124,7 +128,7 @@ def monta(sala, seed=11):
         for x in range(W):
             borda = (x < 2 or x > W - 3 or z < 2 or z > H - 3)
             poe(x, PISO_Y, z, i_piso2 if borda else (i_piso if (x + z) % 2 == 0 else i_piso2))
-    for y in range(1, CEU):
+    for y in range(1, ALT):
         for x in range(W):
             poe(x, y, 0, i_par); poe(x, y, H - 1, i_par)
         for z in range(H):
@@ -167,6 +171,12 @@ def monta(sala, seed=11):
             return False
         return (x, y, z) not in ocupado
 
+    if sala.tapete:
+        i_tap = idx(full(sala.tapete))
+        for dz in range(-3, 4):
+            for dx in range(-3, 4):
+                poe(11 + dx, 1, 11 + dz, i_tap)
+
     # pocos primeiro (piscina de bolinhas etc.)
     for (x, z, w, d, spec, y) in sala.poco:
         i = idx(spec)
@@ -178,7 +188,7 @@ def monta(sala, seed=11):
         if not livre(x, y, z):
             sala.descartados.append('ocupado: ' + spec)
             continue
-        if y > 0 and grade[y - 1][z][x] == i_air:
+        if y > 0 and not sala.mecanico and grade[y - 1][z][x] == i_air:
             sala.descartados.append('sem chao: ' + spec)
             continue
         poe(x, y, z, idx(spec))
@@ -233,6 +243,7 @@ def monta(sala, seed=11):
 
     return {
         'id': sala.id, 'w': W, 'h': ALT, 'l': H, 'floor': sala.floor,
+        'ceiling': CEU,
         'peso': sala.peso, 'palette': paleta, 'rle': rle(vals),
         'solid': sum(1 for v in vals if paleta[v] != 'minecraft:air'),
         'loot': sala.loot,

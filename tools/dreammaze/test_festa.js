@@ -214,7 +214,7 @@ ok(abertas === 4, 'quatro portas abertas na parede', abertas + '/4');
 const acimaPorta = lv.blocks.get((sala.ox + 11) + ',' + (y0 + 6) + ',' + sala.oz);
 ok(acimaPorta === 'minecraft:pink_concrete', 'parede continua acima da porta', acimaPorta || '-');
 
-const CEU = y0 + 18;   // teto visivel agora e' 2 abaixo da laje
+const CEU = y0 + (sala.ceiling || 11);   // teto real da sala
 const teto = lv.blocks.get((sala.ox + 5) + ',' + CEU + ',' + (sala.oz + 5));
 ok(teto === 'minecraft:white_concrete', 'teto fechado', teto || '-');
 const lamp = [...lv.blocks.entries()].filter(([k, v]) => v === 'minecraft:lantern');

@@ -50,6 +50,11 @@ def valida(idx, spec, cache_bs):
     if chave not in cache_bs:
         with zipfile.ZipFile(os.path.join(MODS, jar)) as z:
             cache_bs[chave] = json.loads(z.read(bs).decode('utf-8', 'ignore'))
+    if ns == 'create':
+        # o json de blockstate lista so parte das propriedades (o estado real,
+        # como o Create serializa nos esquematicos, tem waterlogged etc).
+        # A validacao de estado do Create e' feita em build_create.valida().
+        return True, 'ok (validado no build)'
     d = cache_bs[chave]
     variantes = list(d.get('variants', {}).keys())
     if 'multipart' in d:
@@ -139,17 +144,18 @@ def main():
                     if fora and bloco(x, y, z) == 'minecraft:air': furos += 1
         if furos > 8:            # janelinhas do .schem sao ok; buraco grande nao
             err.append('%d furos na parede' % furos)
-        # teto fechado
+        # teto fechado (a camada do teto real da sala)
+        CEU_T = r.get('ceiling') or (H - 2)
         buracos_teto = 0
-        for z in range(L):
-            for x in range(W):
-                if bloco(x, H - 1, z) == 'minecraft:air' and bloco(x, H - 2, z) == 'minecraft:air':
+        for z in range(1, L - 1):
+            for x in range(1, W - 1):
+                if bloco(x, CEU_T, z) == 'minecraft:air':
                     buracos_teto += 1
         if buracos_teto:
             err.append('teto com %d buracos' % buracos_teto)
         # moveis flutuantes: no interior, todo bloco precisa de apoio (piso,
         # teto, ou parede a 1 bloco de distancia)
-        CEU = H - 2
+        CEU = r.get('ceiling') or (H - 2)
         def apoio(x, y, z):
             if bloco(x, y - 1, z) != 'minecraft:air':
                 return True
@@ -166,10 +172,13 @@ def main():
             return False
 
         flutuando = []
-        for y in range(1, CEU):
+        for y in range(1, CEU - 1):
             for z in range(1, H - 1):
                 for x in range(1, W - 1):
                     if bloco(x, y, z) == 'minecraft:air':
+                        continue
+                    # maquina de Create e' suspensa de proposito (eixos, engrenagens)
+                    if bloco(x, y, z).startswith('create:'):
                         continue
                     if not apoio(x, y, z):
                         flutuando.append('%d,%d,%d' % (x, y, z))

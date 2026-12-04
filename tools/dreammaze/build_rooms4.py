@@ -35,7 +35,8 @@ BARRIL = 'minecraft:barrel[facing=up,open=false]'
 # ============================================================ 1o (pedra) ====
 s = nova('recepcao', 0, piso='minecraft:polished_andesite', piso2='minecraft:stone_bricks',
          parede='minecraft:stone_bricks', filete='minecraft:chiseled_stone_bricks',
-         teto='minecraft:smooth_stone', loot=L('escritorio'))
+         teto='minecraft:smooth_stone', loot=L('escritorio'),
+         tapete='minecraft:red_carpet')
 s.linha(4, 5, 7, 1, 'rf:oak_desk[facing=north,left=false,right=false]')
 s.m(6, 3, 'f:cash_register[facing=south,open=false]')
 s.linha(4, 9, 3, 2, 'rf:oak_chair[facing=south,tucked=false]')
@@ -88,7 +89,8 @@ s.m(7, 20, BARRIL)
 s.m(8, 20, BARRIL)
 
 s = nova('leitura', 1, piso='minecraft:oak_planks', piso2='minecraft:spruce_planks',
-         parede='minecraft:bookshelf', filete='minecraft:spruce_planks', loot=L('arquivo'))
+         parede='minecraft:bookshelf', filete='minecraft:spruce_planks', loot=L('arquivo'),
+         tapete='minecraft:gray_carpet')
 s.ret(4, 5, 4, 2, 'hc:oak_desk[color=black,facing=north,waterlogged=false]')
 s.linha(4, 8, 2, 2, 'rf:oak_chair[facing=north,tucked=false]')
 s.ret(14, 15, 4, 2, 'hc:oak_desk[color=black,facing=south,waterlogged=false]')
@@ -158,7 +160,8 @@ s.m(19, 19, CAIXA)
 
 # ========================================================== 5o (spruce) ====
 s = nova('nicho', 4, piso='minecraft:spruce_planks', piso2='minecraft:dark_oak_planks',
-         parede='minecraft:spruce_planks', filete='minecraft:dark_oak_planks', loot=L('arquivo'))
+         parede='minecraft:spruce_planks', filete='minecraft:dark_oak_planks', loot=L('arquivo'),
+         tapete='minecraft:brown_carpet')
 s.m(3, 3, 'hc:oak_cupboard[facing=south,type=1]')
 s.m(4, 3, 'hc:oak_cupboard[facing=south,type=2]')
 s.m(8, 4, 'cl:teddy_bear[facing=south,waterlogged=false]')
@@ -232,7 +235,8 @@ s.ret(11, 14, 2, 4, 'minecraft:red_carpet')
 
 # ============================================================ 7o (pedra) ===
 s = nova('sala_espera', 6, piso='minecraft:stone_bricks', piso2='minecraft:polished_andesite',
-         parede='minecraft:stone_bricks', filete='minecraft:polished_andesite', loot=L('escritorio'))
+         parede='minecraft:stone_bricks', filete='minecraft:polished_andesite', loot=L('escritorio'),
+         tapete='minecraft:cyan_carpet')
 s.linha(4, 6, 4, 2, 'rf:oak_chair[facing=north,tucked=false]')
 s.linha(4, 10, 4, 2, 'rf:oak_chair[facing=south,tucked=false]')
 s.m(16, 6, 'minecraft:iron_door[facing=south,half=lower,hinge=left,open=false]')
@@ -257,7 +261,8 @@ s.m(19, 16, BARRIL)
 s.m(13, 13, 'sup:item_shelf[facing=north]')
 
 s = nova('provas', 6, piso='minecraft:stone_bricks', piso2='minecraft:oak_planks',
-         parede='minecraft:stone_bricks', filete='minecraft:oak_planks', loot=L('escritorio'))
+         parede='minecraft:stone_bricks', filete='minecraft:oak_planks', loot=L('escritorio'),
+         tapete='minecraft:white_carpet')
 for z in (5, 9, 13):
     s.linha(5, z, 4, 3, 'rf:oak_desk[facing=north,left=false,right=false]')
 s.na_parede(1, 2, 4, 'sup:blackboard[facing=east]')
@@ -311,7 +316,8 @@ s.m(20, 19, 'cl:teddy_bear[facing=west,waterlogged=false]')
 s.m(12, 20, BARRIL)
 
 s = nova('dormitorio', 8, piso='minecraft:oak_planks', piso2='minecraft:spruce_planks',
-         parede='minecraft:stone_bricks', filete='minecraft:spruce_planks', loot=L('cozinha'))
+         parede='minecraft:stone_bricks', filete='minecraft:spruce_planks', loot=L('cozinha'),
+         tapete='minecraft:gray_carpet')
 for z in (4, 7, 10, 13, 16, 19):
     s.cama(4, z, 'east')
 for z in (4, 9, 14, 19):
@@ -320,7 +326,8 @@ s.m(12, 20, BARRIL)
 s.m(13, 20, BARRIL)
 
 s = nova('aula', 8, piso='minecraft:oak_planks', piso2='minecraft:spruce_planks',
-         parede='minecraft:stone_bricks', filete='minecraft:oak_planks', loot=L('escritorio'))
+         parede='minecraft:stone_bricks', filete='minecraft:oak_planks', loot=L('escritorio'),
+         tapete='minecraft:brown_carpet')
 for z in (5, 9, 13, 17):
     s.linha(4, z, 4, 3, 'rf:oak_desk[facing=north,left=false,right=false]')
 s.na_parede(1, 2, 6, 'sup:blackboard[facing=east]')
@@ -330,7 +337,8 @@ s.m(20, 4, 'sup:globe[facing=west]')
 
 # ============================================================ 10o (topo) ===
 s = nova('escritorio', 9, piso='minecraft:dark_oak_planks', piso2='minecraft:spruce_planks',
-         parede='minecraft:stone_bricks', filete='minecraft:polished_deepslate', loot=L('escritorio'))
+         parede='minecraft:stone_bricks', filete='minecraft:polished_deepslate', loot=L('escritorio'),
+         tapete='minecraft:black_carpet')
 s.ret(5, 5, 5, 2, 'rf:oak_desk[facing=north,left=false,right=false]')
 s.m(7, 4, 'rf:computer[facing=south,powered=true]')
 s.m(8, 9, 'rf:oak_chair[facing=north,tucked=false]')
@@ -341,7 +349,8 @@ s.ret(15, 10, 3, 1, 'minecraft:bookshelf')
 s.m(20, 20, CAIXA)
 
 s = nova('mapa', 9, piso='minecraft:dark_oak_planks', piso2='minecraft:spruce_planks',
-         parede='minecraft:stone_bricks', filete='minecraft:polished_deepslate', loot=L('escritorio'))
+         parede='minecraft:stone_bricks', filete='minecraft:polished_deepslate', loot=L('escritorio'),
+         tapete='minecraft:blue_carpet')
 for x in (4, 7, 13, 16, 19):
     s.na_parede(x, 2, 1, 'sup:blackboard[facing=south]')
     s.na_parede(x, 3, 1, 'sup:blackboard[facing=south]')
