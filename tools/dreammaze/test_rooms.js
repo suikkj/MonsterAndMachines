@@ -191,6 +191,7 @@ function novoLevel() {
         bes.set(k, {
           loot: null, seed: null,
           setLootTable(key) { this.loot = key; },
+          getLootTable() { return this.loot; },
           setLootTableSeed(seed) { this.seed = seed; },
         });
       }
@@ -373,6 +374,35 @@ console.log('\n10) quadros do museu (pintura e entidade, nao bloco)');
   while (DMZ.paintQ && DMZ.paintQ.length && guard++ < 200) A.drainPaintings(lv2.getServer());
   const pinturasLib = lv2.cmds.filter((c) => c.indexOf('summon minecraft:painting') >= 0);
   ok(pinturasLib.length === 0, 'biblioteca sem quadros', pinturasLib.length + ' comandos');
+}
+
+console.log('\n8) re-colagem nao recria bau (livro infinito)');
+{
+  const lib = achaSala(1, 'biblioteca');
+  const cx = Math.floor(lib.ox / 16), cz = Math.floor(lib.oz / 16);
+  const lv = novoLevel();
+  let loots = 0;
+  const srvBE = lv.getBlockEntity;
+  lv.getBlockEntity = function (p) {
+    const be = srvBE.call(this, p);
+    if (!be._contado) {
+      be._contado = 1;
+      const orig = be.setLootTable;
+      be.setLootTable = function (t) { loots++; return orig.call(be, t); };
+    }
+    return be;
+  };
+  build(lv, lib, 1);
+  const primeiro = loots;
+  ok(primeiro > 0, 'bau recebeu loot na primeira colagem', primeiro + ' bau(s)');
+
+  const antes = new Map(lv.blocks);
+  build(lv, lib, 1);
+  ok(loots === primeiro, 're-colagem NAO reanexa loot', loots + ' (era ' + primeiro + ')');
+  let mudou = 0;
+  for (const [k, v] of lv.blocks) if (antes.get(k) !== v) mudou++;
+  ok(mudou === 0, 're-colagem nao mexe nos blocos', mudou + ' mudou');
+  ok(A.alreadyBuilt(lv, cx, cz, 1) === true, 'sonda reconhece chunk com sala como construido', 'ok');
 }
 
 console.log('\n' + (fails === 0 ? 'RESULTADO: TODAS AS VERIFICACOES PASSARAM' : 'RESULTADO: ' + fails + ' FALHA(S)') + '  (' + checks + ' checagens)');

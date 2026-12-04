@@ -66,7 +66,7 @@ function novoLevel() {
     getServer() { return { runCommandSilent() { return 1; } }; },
     getBlockEntity(pos) {
       const k = pos.x + ',' + pos.y + ',' + pos.z;
-      if (!bes.has(k)) bes.set(k, { loot: null, setLootTable(t) { this.loot = t; }, setLootTableSeed() { } });
+      if (!bes.has(k)) bes.set(k, { loot: null, setLootTable(t) { this.loot = t; }, getLootTable() { return this.loot; }, setLootTableSeed() { } });
       return bes.get(k);
     },
     setBlock(pos, state) {

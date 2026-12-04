@@ -1705,6 +1705,13 @@
           var v = arr[(ry * r.l + rz2) * r.w + rx2]
           var st = pal[v]
           if (!st) continue
+          if (ehContainer(st)) {
+            // se a sala for colada de novo (chunk recarregado), NAO recria o
+            // bau: recriar zerava o conteudo e o bau voltava com loot novo
+            var curC = null
+            try { curC = level.getBlockState(new BP(x, y0 + ry, z)) } catch (eC) { curC = null }
+            if (mesmoBloco(curC, st)) continue
+          }
           level.setBlock(new BP(x, y0 + ry, z), st, 2)
           var lt = lootMap[v]
           if (lt) attachLoot(level, x, y0 + ry, z, lt)
@@ -1770,6 +1777,11 @@
     try {
       var be = level.getBlockEntity(new BP(x, y, z))
       if (!be || !be.setLootTable) return false
+      // bau ja configurado: nao troca a tabela (re-colar a sala nao pode
+      // re-sortear o conteudo -- era daqui que vinha "livro infinito")
+      try {
+        if (be.getLootTable && be.getLootTable() != null) return false
+      } catch (e0) { }
       if (!DMZ.rkLoot) {
         DMZ.rkLoot = Java.loadClass('net.minecraft.resources.ResourceKey')
         DMZ.regs = Java.loadClass('net.minecraft.core.registries.Registries')
@@ -1945,12 +1957,29 @@
         if (dg !== 1) continue
         if (h % 2 !== 0) continue
         if (isStairCore(x, z, f, Math.floor(cx / TILE_CHUNKS), Math.floor(cz / TILE_CHUNKS))) continue
+        var curB = null
+        try { curB = level.getBlockState(new BP(x, y0, z)) } catch (eB) { curB = null }
+        if (mesmoBloco(curB, CHEST_STATE)) { n++; continue }
         level.setBlock(new BP(x, y0, z), CHEST_STATE, 2)
         attachLoot(level, x, y0, z, tab)
         n++
       }
     }
     return n
+  }
+
+  // estado atual e' o mesmo bloco? (evita recriar block entity de baú)
+  function mesmoBloco(cur, st) {
+    if (!cur || !st) return false
+    try { if (cur.is && st.getBlock && cur.is(st.getBlock())) return true } catch (e) { }
+    try { return String(cur.getBlock().id) === String(st.getBlock().id) } catch (e2) { return false }
+  }
+
+  function ehContainer(st) {
+    var s = ''
+    try { s = String(st.getBlock().id) } catch (e) { s = '' }
+    if (!s) { try { s = String(st) } catch (e2) { s = '' } }
+    return s.indexOf('chest') >= 0 || s.indexOf('barrel') >= 0 || s.indexOf('shulker') >= 0
   }
 
   function markBuilt(key) {
@@ -1962,9 +1991,11 @@
   // sonda: o andar f deste chunk ja foi construido?
   function alreadyBuilt(level, cx, cz, f) {
     if (f === -1) {
-      // esgoto: ja existe se o piso em SEWAGE_Y0 nao for ar
+      // esgoto: sonda o TETO (SEWAGE_TOP). O piso em SEWAGE_Y0 nao serve: o
+      // gerador flat ja poe a laje de pedra ali, entao a sonda lia "pronto"
+      // e o esgoto nunca era construido.
       try {
-        var sp = new BP(cx * 16 + 5, SEWAGE_Y0, cz * 16 + 5)
+        var sp = new BP(cx * 16 + 5, SEWAGE_TOP, cz * 16 + 5)
         return !level.getBlockState(sp).isAir()
       } catch (e) {
         return false
@@ -1975,18 +2006,39 @@
     var bz = cz * 16
     var tx = Math.floor(cx / TILE_CHUNKS)
     var tz = Math.floor(cz / TILE_CHUNKS)
+    // chunk coberto por uma sala: nao tem parede de labirinto, quem manda e' a
+    // propria sala (sonda o teto dela)
+    try {
+      var rsA = roomsNear(bx + 8, bz + 8, f)
+      var kA
+      for (kA = 0; kA < rsA.length; kA++) {
+        var rrA = rsA[kA]
+        if (rrA.ox + rrA.w <= bx || rrA.ox > bx + 15) continue
+        if (rrA.oz + rrA.l <= bz || rrA.oz > bz + 15) continue
+        var cyA = f * FPITCH + 1 + (rrA.ceiling || 11)
+        var pxA = Math.max(rrA.ox + 1, bx)
+        var pzA = Math.max(rrA.oz + 1, bz)
+        var stA = level.getBlockState(new BP(pxA, cyA, pzA))
+        return stA != null && !stA.isAir()
+      }
+    } catch (eR) { }
+
     var bits = effBits(tx, tz, f)
     var y = f * FPITCH + PLATE
-    for (var lz = 0; lz < 16; lz++) {
-      for (var lx = 0; lx < 16; lx++) {
+    var cheios = 0, amostras = 0
+    for (var lz = 0; lz < 16 && amostras < 6; lz += 5) {
+      for (var lx = 0; lx < 16 && amostras < 6; lx += 5) {
         var x = bx + lx
         var z = bz + lz
         if (!wallAt(x, z, bits, f, tx, tz)) continue
+        amostras++
         var st = level.getBlockState(new BP(x, y, z))
-        return st != null && !st.isAir()
+        if (st != null && !st.isAir()) cheios++
       }
     }
-    return true
+    if (!amostras) return true
+    // maioria solida = construido (um vao de porta nao derruba a conta)
+    return cheios * 2 >= amostras
   }
 
   // laje do andar f: 2 camadas, tudo da mistura de pedra. O furo da escada do
@@ -2665,12 +2717,16 @@
     return null
   }
 
-  function enqueue(cx, cz, f) {
+  function enqueue(cx, cz, f, force) {
     if (f < -1 || f >= FLOORS) return false      // -1 = esgoto
     var key = cx + ',' + cz + ',' + f
-    if (DMZ.built[key] || DMZ.queue[key]) return false
+    if (DMZ.queue[key]) {
+      if (force) DMZ.queue[key][4] = 1
+      return false
+    }
+    if (DMZ.built[key] && !force) return false
     if (DMZ.queueN > 6000) return false
-    DMZ.queue[key] = [cx, cz, f, 0]
+    DMZ.queue[key] = [cx, cz, f, 0, force ? 1 : 0]
     DMZ.queueN++
     DMZ.stats.enq++
     return true
@@ -2812,7 +2868,7 @@
       var tItem = Date.now()
       var key = e[0] + ',' + e[1] + ',' + e[2]
       try {
-        if (!alreadyBuilt(lvl, e[0], e[1], e[2])) {
+        if (e[4] || !alreadyBuilt(lvl, e[0], e[1], e[2])) {
           buildFloor(lvl, e[0], e[1], e[2])
           DMZ.stats.built++
           resendNear(lvl, e[0], e[1])
@@ -3096,7 +3152,12 @@
           var cz = ccz + dz
           try { if (!src.hasChunk(cx, cz)) continue } catch (e) { continue }
           delete DMZ.built[cx + ',' + cz + ',' + ff]
-          if (enqueue(cx, cz, ff)) n++
+          if (enqueue(cx, cz, ff, true)) n++
+          // no andar 1 o rebuild tambem refaz o esgoto (era o que faltava ver)
+          if (ff === 0) {
+            delete DMZ.built[cx + ',' + cz + ',-1']
+            if (enqueue(cx, cz, -1, true)) n++
+          }
         }
       }
     }

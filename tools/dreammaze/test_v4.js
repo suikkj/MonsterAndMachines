@@ -229,6 +229,18 @@ console.log('6) esgoto abaixo do Y:0');
   const lv = novoLevel();
   const n = A.buildSewage(lv, 0, 0);
   ok(n === 256, 'chunk inteiro montado', n + ' colunas');
+  // a laje que o gerador flat ja poe em -22/-21 NAO pode contar como "esgoto
+  // pronto": era isso que impedia o esgoto de ser gerado no servidor.
+  {
+    const lvF = novoLevel();
+    for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
+      lvF.blocks.set(x + ',-22,' + z, 'minecraft:stone_bricks');
+      lvF.blocks.set(x + ',-21,' + z, 'minecraft:moss_block');
+    }
+    ok(A.alreadyBuilt(lvF, 0, 0, -1) === false, 'laje do flat nao conta como esgoto pronto', 'ok');
+    A.buildSewage(lvF, 0, 0);
+    ok(A.alreadyBuilt(lvF, 0, 0, -1) === true, 'depois de construir, a sonda diz pronto', 'ok');
+  }
   const piso = lv.blocks.get('5,-22,5');
   const piso2 = lv.blocks.get('5,-21,5');
   const teto = lv.blocks.get('5,-1,5');
