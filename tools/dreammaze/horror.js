@@ -848,6 +848,7 @@
       if (H.log.length > 400) H.log.splice(0, 200)
     } catch (e) { }
     if (nomeEv === 'foot') { passoAtras(l, p); return }
+    if (nomeEv === 'sono') { dormirTeleporte(l, p); return }
     if (nomeEv === 'amb') {
       snd(l, p.x + (Math.random() - 0.5) * 26, p.y, p.z + (Math.random() - 0.5) * 26, 'minecraft:ambient.cave', 0.7, 0.9)
       return
