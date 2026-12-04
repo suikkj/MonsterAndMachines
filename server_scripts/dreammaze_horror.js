@@ -66,10 +66,17 @@
   function airState() {
     try { return A.stateOfSpec('minecraft:air') } catch (e) { return null }
   }
+  // Material do andar, tirado do proprio FLOOR_MIX (nada de tabela paralela: a
+  // antiga estava deslocada e o desabamento jogava deepslate no andar errado).
   function blocoDeFundo(f) {
-    if (f === 4) return 'minecraft:deepslate_bricks'
-    if (f === 5) return 'minecraft:spruce_planks'
-    if (f === 2) return 'minecraft:smooth_quartz'
+    var mix = CFG.floorMix && CFG.floorMix[f]
+    if (mix && mix.length) {
+      var melhor = mix[0], i
+      for (i = 1; i < mix.length; i++) {
+        if ((mix[i].w | 0) > (melhor.w | 0)) melhor = mix[i]
+      }
+      if (melhor && melhor.id) return melhor.id
+    }
     return 'minecraft:stone_bricks'
   }
   function nome(p) { try { return String(p.username) } catch (e) { return String(p.getName().getString()) } }
@@ -196,21 +203,21 @@
         })
       })(cam[i])
     }
-    // destroco: 3 blocos caindo (leves, sem item e sem dano)
+    // destroco: so poeira. falling_block pousa e VIRA BLOCO no chao (DropItem:0
+    // nao impede), e se cair no poco da escada desce pro andar de baixo. Era
+    // isso que deixava deepslate no andar errado.
     later(8, function () {
       var s = srv(l)
       if (!s) return
       var j
       for (j = 0; j < 3; j++) {
-        cmd(s, 'execute in ' + DMZ_DIM + ' run summon minecraft:falling_block ' +
-          (wx + 0.5 + (Math.random() - 0.5) * 1.6) + ' ' + (yb + 3 + j * 0.5) + ' ' +
-          (wz + 0.5 + (Math.random() - 0.5) * 1.6) +
-          ' {BlockState:{Name:"' + base + '"},Time:1,DropItem:0b,HurtEntities:0b}')
+        try {
+          cmd(s, 'execute in ' + DMZ_DIM + ' run particle minecraft:block ' +
+            (wx + 0.5 + (Math.random() - 0.5) * 1.6) + ' ' + (yb + 1 + j * 0.5) + ' ' +
+            (wz + 0.5 + (Math.random() - 0.5) * 1.6) + ' 0.4 0.5 0.4 0.02 14 normal ' + base)
+        } catch (e) { }
       }
-      later(40, function () {
-        var s2 = srv(l)
-        if (s2) cmd(s2, 'execute in ' + DMZ_DIM + ' run kill @e[type=minecraft:falling_block,x=' + wx + ',y=' + yb + ',z=' + wz + ',distance=..8]')
-      })
+      snd(l, wx, yb + 1, wz, 'minecraft:block.gravel.break', 0.9, 0.6)
     })
     // reconstroi depois de 15 s
     later(300, function () {
@@ -1175,6 +1182,7 @@
     try { diretor(event.server) } catch (e) { console.error('[Horror] diretor: ' + e) }
   })
 
+  H.blocoDeFundo = blocoDeFundo
   H.evCd = EV_CD
   H.test = susto          // usado pelos testes automatizados
 

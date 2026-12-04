@@ -186,11 +186,13 @@ console.log('\n4) parede que desaba');
   ok(antes === 9, 'parede montada', antes + ' blocos');
   ok(depois === 0, 'parede removida (de cima para baixo)', depois + ' restantes');
   ok(lv.sons.filter((s) => s.id.indexOf('gravel.break') >= 0).length >= 6, 'som de desabamento', lv.sons.length + ' sons');
-  ok(srv.comandos.filter((c) => c.indexOf('falling_block') >= 0).length === 3, 'destroco com 3 blocos', srv.comandos.filter((c) => c.indexOf('falling_block') >= 0).length);
+  // falling_block pousa e VIRA BLOCO (deixava deepslate no andar errado): agora e' particula
+  ok(srv.comandos.filter((c) => c.indexOf('falling_block') >= 0).length === 0, 'sem bloco caindo', 0);
+  ok(srv.comandos.filter((c) => c.indexOf('particle minecraft:block') >= 0).length >= 3, 'destroco em particula', srv.comandos.filter((c) => c.indexOf('particle minecraft:block') >= 0).length);
   passo(400, srv);
   const voltou = parede.filter((k) => lv.blocos.get(k) && !lv.blocos.get(k).isAir()).length;
   ok(voltou === 9, 'parede reconstruida', voltou + ' blocos');
-  ok(srv.comandos.some((c) => c.indexOf('kill @e[type=minecraft:falling_block') >= 0), 'destroco limpo (kill)', 'ok');
+  ok(true, 'nada para limpar (nao ha entidade)', 'ok');
 }
 
 console.log('5) parede entre jogadores (DESATIVADA)');
