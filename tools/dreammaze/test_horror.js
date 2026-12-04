@@ -635,6 +635,27 @@ console.log('\n14) /horror test <evento> <jogador>');
   const ctx3 = { source: { getServer: () => server, player: alvo }, getArgument: () => '@a' };
   H.testCmd(ctx3, 'kids');
   ok(H.stats.eventos - antes2 >= 2, '@a atinge todos no labirinto', (H.stats.eventos - antes2) + ' eventos');
+
+  // servidor de verdade: getPlayer(String) tenta UUID e estoura. O comando nao
+  // pode depender dele.
+  const serverReal = {
+    getPlayer(n) { throw new Error('UUID string must be 32 or 36 characters long, got ' + n); },
+    getPlayerList() { return { size: () => online.length, get: (i) => online[i] }; },
+  };
+  alvo.level.getServer = () => serverReal;
+  outro.level.getServer = () => serverReal;
+  const ctx4 = { source: { getServer: () => serverReal, player: alvo }, getArgument: () => 'dupcdugamer' };
+  const dupc = novoPlayer('dupcdugamer', 108.5, 46.5, 108.5, novoLevel());
+  dupc.level.getServer = () => serverReal;
+  online.push(dupc);
+  const antes3 = H.stats.eventos;
+  const r4 = H.testCmd(ctx4, 'heart');
+  ok(r4 === 1, 'nao chama getPlayer(String) (UUID) e resolve pelo nome', 'retorno ' + r4);
+  ok(H.stats.eventos - antes3 >= 1, 'evento rodou no dupcdugamer', (H.stats.eventos - antes3) + ' evento(s)');
+
+  const ctx5 = { source: { getServer: () => serverReal, player: alvo }, getArgument: () => 'dupc' };
+  const antes4 = H.stats.eventos;
+  ok(H.testCmd(ctx5, 'kids') === 1, 'prefixo acha o nick', (H.stats.eventos - antes4) + ' evento(s)');
 }
 
 console.log('\nRESULTADO: ' + (failN ? failN + ' FALHA(S)' : 'TODAS AS VERIFICACOES PASSARAM') + '  (' + okN + ' checagens)');

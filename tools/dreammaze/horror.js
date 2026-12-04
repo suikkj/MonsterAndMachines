@@ -1127,6 +1127,15 @@
   }
 
   function testCmd(ctx, ev) {
+    try {
+      return testCmd2(ctx, ev)
+    } catch (e) {
+      msg(ctx, '§cerro: ' + e)
+      return 0
+    }
+  }
+
+  function testCmd2(ctx, ev) {
     var src = null
     try { src = ctx.source.player } catch (e) { src = null }
     var alvo = null
@@ -1152,14 +1161,17 @@
       }
       if (!lista.length) { msg(ctx, '§cNinguem no DreamMaze agora'); return 0 }
     } else {
+      // NAO usar server.getPlayer(String): em 1.21 esse metodo e' getPlayer(UUID)
+      // e o nick vira "UUID string must be 32 or 36 characters". Resolve pela
+      // lista de jogadores (exato e depois prefixo).
       var p = null
-      try { p = s.getPlayer(alvo) } catch (e) { p = null }
+      var todos2 = jogadoresOnline(s)
+      for (i = 0; i < todos2.length; i++) {
+        if (nome(todos2[i]).toLowerCase() === alvo.toLowerCase()) { p = todos2[i]; break }
+      }
       if (!p) {
-        // tenta por prefixo (nick incompleto)
-        var todos2 = jogadoresOnline(s)
         for (i = 0; i < todos2.length; i++) {
-          var q = todos2[i]
-          if (q && nome(q).toLowerCase().indexOf(alvo.toLowerCase()) === 0) { p = q; break }
+          if (nome(todos2[i]).toLowerCase().indexOf(alvo.toLowerCase()) === 0) { p = todos2[i]; break }
         }
       }
       if (!p) { msg(ctx, '§cJogador nao encontrado: ' + alvo); return 0 }
