@@ -602,5 +602,40 @@ console.log('20) welcome back (placa depois de morrer)');
   ok(H.mortes['WB'] === undefined, 'morte consumida (nao repete)', 'ok');
 }
 
+console.log('\n14) /horror test <evento> <jogador>');
+{
+  const evs = H.eventosTeste || [];
+  ok(evs.length === 28, '28 eventos no comando', evs.length);
+
+  const lvA = novoLevel();
+  const alvo = novoPlayer('Undy55', 100.5, 46.5, 100.5, lvA);
+  const online = [alvo];
+  const server = {
+    getPlayer(n) { return online.filter((p) => p._nome === n)[0] || null; },
+    getPlayerList() { return { size: () => online.length, get: (i) => online[i] }; },
+  };
+  alvo.level.getServer = () => server;
+
+  const ctx = {
+    source: { getServer: () => server, player: alvo },
+    getArgument(n) { return n === 'alvo' ? 'Undy55' : null; },
+  };
+  const antes = H.stats.eventos;
+  const r = H.testCmd(ctx, 'heart');
+  ok(r === 1, 'comando aceitou o nick', 'retorno ' + r);
+  ok(H.stats.eventos > antes, 'evento rodou no alvo', (H.stats.eventos - antes) + ' evento(s)');
+
+  const ctx2 = { source: { getServer: () => server, player: alvo }, getArgument: () => 'Ninguem' };
+  ok(H.testCmd(ctx2, 'heart') === 0, 'nick inexistente e recusado', 'ok');
+
+  const outro = novoPlayer('Cineraria_', 104.5, 46.5, 104.5, novoLevel());
+  outro.level.getServer = () => server;
+  online.push(outro);
+  const antes2 = H.stats.eventos;
+  const ctx3 = { source: { getServer: () => server, player: alvo }, getArgument: () => '@a' };
+  H.testCmd(ctx3, 'kids');
+  ok(H.stats.eventos - antes2 >= 2, '@a atinge todos no labirinto', (H.stats.eventos - antes2) + ' eventos');
+}
+
 console.log('\nRESULTADO: ' + (failN ? failN + ' FALHA(S)' : 'TODAS AS VERIFICACOES PASSARAM') + '  (' + okN + ' checagens)');
 process.exit(failN ? 1 : 0);

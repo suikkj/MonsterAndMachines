@@ -1092,16 +1092,115 @@
     return 1
   }
 
+  function servidorDo(ctx) {
+    var s = null
+    try { s = ctx.source.getServer() } catch (e) { s = null }
+    if (!s) {
+      try { s = ctx.source.player.level.getServer() } catch (e2) { s = null }
+    }
+    return s
+  }
+
+  function jogadoresOnline(s) {
+    var out = []
+    var l = null
+    try { l = s.getPlayerList() } catch (e) { l = null }
+    if (!l) return out
+    var i
+    if (l.size && l.get) {
+      for (i = 0; i < l.size(); i++) {
+        var p = l.get(i)
+        if (p) out.push(p)
+      }
+      return out
+    }
+    var pl = null
+    try { pl = l.getPlayers ? l.getPlayers() : null } catch (e2) { pl = null }
+    if (pl && pl.iterator) {
+      var it = pl.iterator()
+      while (it.hasNext()) {
+        var q = it.next()
+        if (q) out.push(q)
+      }
+    }
+    return out
+  }
+
   function testCmd(ctx, ev) {
-    var p = null
-    try { p = ctx.source.player } catch (e) { p = null }
-    if (!p) { msg(ctx, '§cUse em jogo'); return 0 }
-    var l = p.level
-    if (!isDream(l)) { msg(ctx, '§cVoce nao esta no DreamMaze'); return 0 }
-    var f = fOf(p.y)
-    susto(ev, l, p, f)
-    msg(ctx, '§5Evento: §f' + ev)
-    return 1
+    var src = null
+    try { src = ctx.source.player } catch (e) { src = null }
+    var alvo = null
+    try { alvo = String(ctx.getArgument('alvo', Java.loadClass('java.lang.String'))) } catch (e) { alvo = null }
+    var s = servidorDo(ctx)
+
+    // sem alvo: quem executou
+    if (!alvo) {
+      if (!src) { msg(ctx, '§cUse em jogo ou passe o nick: /horror test ' + ev + ' <jogador|@a>'); return 0 }
+      if (!isDream(src.level)) { msg(ctx, '§cVoce nao esta no DreamMaze'); return 0 }
+      susto(ev, src.level, src, fOf(src.y))
+      msg(ctx, '§5Evento: §f' + ev)
+      return 1
+    }
+
+    var lista = []
+    var i
+    if (alvo === '@a' || alvo === '@e') {
+      var todos = jogadoresOnline(s)
+      for (i = 0; i < todos.length; i++) {
+        var sp = todos[i]
+        if (sp && isDream(sp.level)) lista.push(sp)
+      }
+      if (!lista.length) { msg(ctx, '§cNinguem no DreamMaze agora'); return 0 }
+    } else {
+      var p = null
+      try { p = s.getPlayer(alvo) } catch (e) { p = null }
+      if (!p) {
+        // tenta por prefixo (nick incompleto)
+        var todos2 = jogadoresOnline(s)
+        for (i = 0; i < todos2.length; i++) {
+          var q = todos2[i]
+          if (q && nome(q).toLowerCase().indexOf(alvo.toLowerCase()) === 0) { p = q; break }
+        }
+      }
+      if (!p) { msg(ctx, '§cJogador nao encontrado: ' + alvo); return 0 }
+      if (!isDream(p.level)) { msg(ctx, '§c' + nome(p) + ' nao esta no DreamMaze'); return 0 }
+      lista.push(p)
+    }
+
+    var feitos = 0
+    for (i = 0; i < lista.length; i++) {
+      var alvoP = lista[i]
+      try {
+        susto(ev, alvoP.level, alvoP, fOf(alvoP.y))
+        feitos++
+        try { alvoP.tell(Text.literal('§8...')) } catch (e) { }
+      } catch (e2) { }
+    }
+    msg(ctx, '§5Evento §f' + ev + ' §5em §f' + feitos + ' jogador(es)')
+    return feitos ? 1 : 0
+  }
+
+  var Commands = Java.loadClass('net.minecraft.commands.Commands')
+  var StrArg = Java.loadClass('com.mojang.brigadier.arguments.StringArgumentType')
+
+  var EVENTOS_TESTE = ['foot', 'kids', 'heart', 'voz', 'janela', 'cego', 'gaoler', 'escuro',
+    'desaba', 'repaint', 'calmaria', 'relogio', 'respiro', 'perseguicao', 'fita', 'pingo',
+    'aguasobe', 'nadarEscuro', 'correnteza', 'voltar', 'texto', 'instavel', 'lampada',
+    'placa', 'falsa', 'separar', 'refaz', 'sono']
+
+  // /horror test <evento> [alvo]   -- alvo = nick ou @a
+  function montaTeste(C) {
+    var no = C.literal('test')
+    var i
+    for (i = 0; i < EVENTOS_TESTE.length; i++) {
+      (function (ev) {
+        no.then(C.literal(ev)
+          .executes(function (ctx) { return testCmd(ctx, ev) })
+          .then(Commands.argument('alvo', StrArg.word())
+            .executes(function (ctx) { return testCmd(ctx, ev) })))
+      })(EVENTOS_TESTE[i])
+    }
+    return no
   }
 
   ServerEvents.commandRegistry(function (event) {
@@ -1113,35 +1212,7 @@
         .then(C.literal('on').executes(function (ctx) { H.on = true; msg(ctx, '§5Terror: LIGADO'); return 1 }))
         .then(C.literal('off').executes(function (ctx) { H.on = false; msg(ctx, '§5Terror: DESLIGADO'); return 1 }))
         .then(C.literal('status').executes(function (ctx) { return statusCmd(ctx) }))
-        .then(C.literal('test')
-          .then(C.literal('foot').executes(function (ctx) { return testCmd(ctx, 'foot') }))
-          .then(C.literal('kids').executes(function (ctx) { return testCmd(ctx, 'kids') }))
-          .then(C.literal('heart').executes(function (ctx) { return testCmd(ctx, 'heart') }))
-          .then(C.literal('voz').executes(function (ctx) { return testCmd(ctx, 'voz') }))
-          .then(C.literal('janela').executes(function (ctx) { return testCmd(ctx, 'janela') }))
-          .then(C.literal('cego').executes(function (ctx) { return testCmd(ctx, 'cego') }))
-          .then(C.literal('gaoler').executes(function (ctx) { return testCmd(ctx, 'gaoler') }))
-          .then(C.literal('escuro').executes(function (ctx) { return testCmd(ctx, 'escuro') }))
-          .then(C.literal('desaba').executes(function (ctx) { return testCmd(ctx, 'desaba') }))
-          .then(C.literal('repaint').executes(function (ctx) { return testCmd(ctx, 'repaint') }))
-          .then(C.literal('calmaria').executes(function (ctx) { return testCmd(ctx, 'calmaria') }))
-          .then(C.literal('relogio').executes(function (ctx) { return testCmd(ctx, 'relogio') }))
-          .then(C.literal('respiro').executes(function (ctx) { return testCmd(ctx, 'respiro') }))
-          .then(C.literal('perseguicao').executes(function (ctx) { return testCmd(ctx, 'perseguicao') }))
-          .then(C.literal('fita').executes(function (ctx) { return testCmd(ctx, 'fita') }))
-          .then(C.literal('pingo').executes(function (ctx) { return testCmd(ctx, 'pingo') }))
-          .then(C.literal('aguasobe').executes(function (ctx) { return testCmd(ctx, 'aguasobe') }))
-          .then(C.literal('nadarEscuro').executes(function (ctx) { return testCmd(ctx, 'nadarEscuro') }))
-          .then(C.literal('correnteza').executes(function (ctx) { return testCmd(ctx, 'correnteza') }))
-          .then(C.literal('voltar').executes(function (ctx) { return testCmd(ctx, 'voltar') }))
-          .then(C.literal('texto').executes(function (ctx) { return testCmd(ctx, 'texto') }))
-          .then(C.literal('instavel').executes(function (ctx) { return testCmd(ctx, 'instavel') }))
-          .then(C.literal('lampada').executes(function (ctx) { return testCmd(ctx, 'lampada') }))
-          .then(C.literal('placa').executes(function (ctx) { return testCmd(ctx, 'placa') }))
-          .then(C.literal('falsa').executes(function (ctx) { return testCmd(ctx, 'falsa') }))
-          .then(C.literal('separar').executes(function (ctx) { return testCmd(ctx, 'separar') }))
-              .then(C.literal('refaz').executes(function (ctx) { return testCmd(ctx, 'refaz') }))
-          .then(C.literal('sono').executes(function (ctx) { return testCmd(ctx, 'sono') })))
+        .then(montaTeste(C))
     )
   })
 
@@ -1186,6 +1257,8 @@
   H.blocoDeFundo = blocoDeFundo
   H.evCd = EV_CD
   H.test = susto          // usado pelos testes automatizados
+  H.testCmd = testCmd
+  H.eventosTeste = EVENTOS_TESTE
 
   console.info('[Horror] carregado — /horror on|off|status|test <evento>')
 
