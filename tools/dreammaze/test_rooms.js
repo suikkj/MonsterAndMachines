@@ -26,6 +26,8 @@ const registry = {
   'minecraft:spruce_planks': { air: false },
   'minecraft:stone': { air: false },
   'minecraft:andesite': { air: false },
+  'minecraft:polished_andesite': { air: false },
+  'minecraft:dark_oak_planks': { air: false },
   'minecraft:calcite': { air: false },
   'minecraft:tuff': { air: false },
   'minecraft:gravel': { air: false },
@@ -214,25 +216,27 @@ function novoLevel() {
   const lv = novoLevel();
   build(lv, museu, 2);
   const y0 = 2 * FPITCH + 1;
-  let quartz = 0, air = 0;
+  let quartz = 0, air = 0, andesite = 0;
   for (let x = museu.ox; x < museu.ox + 24; x++) for (let z = museu.oz; z < museu.oz + 24; z++) {
     const id = lv.blocks.get(x + ',' + y0 + ',' + z);
     if (id === 'minecraft:smooth_quartz') quartz++;
+    if (id === 'minecraft:polished_andesite') andesite++;
     if (id === 'minecraft:air') air++;
   }
-  ok(quartz > 500, 'chao do museu e smooth_quartz', quartz + '/576');
+  ok(quartz + andesite > 500, 'chao do museu e quartz/andesito', quartz + ' quartz + ' + andesite + ' andesito');
   ok(air === 0, 'chao do museu sem buraco');
 
   const lv2 = novoLevel();
   build(lv2, lib, 1);
   const y2 = 1 * FPITCH + 1;
-  let planks = 0, shelf = 0;
+  let planks = 0, shelf = 0, dark = 0;
   for (let x = lib.ox; x < lib.ox + 24; x++) for (let z = lib.oz; z < lib.oz + 24; z++) {
     const id = lv2.blocks.get(x + ',' + y2 + ',' + z);
     if (id === 'minecraft:oak_planks') planks++;
+    if (id === 'minecraft:dark_oak_planks') dark++;
     if (id === 'minecraft:bookshelf') shelf++;
   }
-  ok(planks + shelf > 500, 'chao da biblioteca e o do .schem (oak_planks/bookshelf)', planks + ' planks + ' + shelf + ' shelf');
+  ok(planks + shelf + dark > 500, 'chao da biblioteca e tabua', planks + ' planks + ' + dark + ' dark + ' + shelf + ' shelf');
 
   // parede do andar inteiro com o material do andar
   const lv3 = novoLevel();

@@ -1,0 +1,50 @@
+{
+  "type": "minecraft:chest",
+  "random_sequence": "dreammaze:chests/brinquedo",
+  "pools": [
+    {
+      "rolls": {
+        "type": "minecraft:uniform",
+        "min": 2,
+        "max": 4
+      },
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:slime_ball",
+          "weight": 6
+        },
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:cookie",
+          "weight": 6
+        },
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:cake",
+          "weight": 2
+        },
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:firework_rocket",
+          "weight": 3
+        },
+        {
+          "type": "minecraft:item",
+          "name": "simplehats:partyhat",
+          "weight": 2
+        },
+        {
+          "type": "minecraft:item",
+          "name": "blocksyouneed_luna:balloon_pink",
+          "weight": 2
+        },
+        {
+          "type": "minecraft:item",
+          "name": "cluttered:teddy_bear",
+          "weight": 2
+        }
+      ]
+    }
+  ]
+}

@@ -203,5 +203,36 @@ console.log('\n5) custo extra da sala (chunk com sala x chunk vazio)');
   ok(razao < 2.2, 'sala custa no maximo ~2x um chunk normal', razao.toFixed(2) + 'x');
 }
 
+console.log('\n6) loot dos conteineres');
+{
+  const alvos = ['recepcao', 'acampamento', 'escritorio', 'deposito_malas', 'copa', 'mapa'];
+  const feito = {};
+  const semLoot = [];
+  let cont = 0;
+  for (let rx = -80; rx < 80 && Object.keys(feito).length < alvos.length; rx++) {
+    for (let rz = -80; rz < 80 && Object.keys(feito).length < alvos.length; rz++) {
+      for (let f = 0; f < 10; f++) {
+        const r = A.roomAt(rx, rz, f);
+        if (!r || feito[r.id] || alvos.indexOf(r.id) < 0) continue;
+        feito[r.id] = 1;
+        const lv = novoLevel();
+        const cx0 = Math.floor(r.ox / 16), cz0 = Math.floor(r.oz / 16);
+        const cx1 = Math.floor((r.ox + r.w - 1) / 16), cz1 = Math.floor((r.oz + r.l - 1) / 16);
+        for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) A.buildFloor(lv, cx, cz, f);
+        for (const [k, st] of lv.blocks) {
+          const base = st.split('[')[0];
+          if (base !== 'minecraft:chest' && base !== 'minecraft:barrel') continue;
+          cont++;
+          const p = k.split(',');
+          const be = lv.getBlockEntity({ x: +p[0], y: +p[1], z: +p[2] });
+          if (!be || !be.loot) semLoot.push(r.id + ' ' + base);
+        }
+      }
+    }
+  }
+  ok(cont > 20, 'conteineres colados nas salas de teste', cont);
+  ok(semLoot.length === 0, 'todo bau e todo barril recebeu loot table', semLoot.slice(0, 2).join(' | ') || 'ok');
+}
+
 console.log('\nRESULTADO: ' + (fails === 0 ? 'TODAS AS VERIFICACOES PASSARAM' : fails + ' FALHA(S)') + '  (' + checks + ' checagens)');
 process.exit(fails ? 1 : 0);

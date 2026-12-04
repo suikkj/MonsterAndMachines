@@ -147,6 +147,35 @@ def main():
                     buracos_teto += 1
         if buracos_teto:
             err.append('teto com %d buracos' % buracos_teto)
+        # moveis flutuantes: no interior, todo bloco precisa de apoio (piso,
+        # teto, ou parede a 1 bloco de distancia)
+        CEU = H - 2
+        def apoio(x, y, z):
+            if bloco(x, y - 1, z) != 'minecraft:air':
+                return True
+            if bloco(x, y + 1, z) != 'minecraft:air':
+                return True
+            if x == 1 and bloco(0, y, z) != 'minecraft:air':
+                return True
+            if x == W - 2 and bloco(W - 1, y, z) != 'minecraft:air':
+                return True
+            if z == 1 and bloco(x, y, 0) != 'minecraft:air':
+                return True
+            if z == H - 2 and bloco(x, y, H - 1) != 'minecraft:air':
+                return True
+            return False
+
+        flutuando = []
+        for y in range(1, CEU):
+            for z in range(1, H - 1):
+                for x in range(1, W - 1):
+                    if bloco(x, y, z) == 'minecraft:air':
+                        continue
+                    if not apoio(x, y, z):
+                        flutuando.append('%d,%d,%d' % (x, y, z))
+        if flutuando:
+            err.append('%d bloco(s) flutuando (ex: %s)' % (len(flutuando), flutuando[0]))
+
         # piso: so os pocos podem ser ar
         ar_piso = sum(1 for z in range(L) for x in range(W) if bloco(x, 0, z) == 'minecraft:air')
         if ar_piso > 64:

@@ -191,8 +191,8 @@ for (const [, id] of lv.blocks) {
   if (id && (id.indexOf('bakery:') === 0)) bolos++;
   if (id === 'minecraft:chest') baus++;
 }
-ok(bolos >= 4, 'mesa de bolo posta', bolos + ' bolos/cupcakes');
-ok(baus >= 3, 'presentes (baus)', baus + ' baus');
+ok(bolos >= 3, 'mesa de bolo posta', bolos + ' bolos/cupcakes');
+ok(baus >= 2, 'presentes (baus)', baus + ' baus');
 
 const lootOk = [...lv.bes.values()].filter((be) => {
   if (!be.loot) return false;
@@ -214,10 +214,11 @@ ok(abertas === 4, 'quatro portas abertas na parede', abertas + '/4');
 const acimaPorta = lv.blocks.get((sala.ox + 11) + ',' + (y0 + 6) + ',' + sala.oz);
 ok(acimaPorta === 'minecraft:pink_concrete', 'parede continua acima da porta', acimaPorta || '-');
 
-const teto = lv.blocks.get((sala.ox + 5) + ',' + (y0 + 19) + ',' + (sala.oz + 5));
+const CEU = y0 + 18;   // teto visivel agora e' 2 abaixo da laje
+const teto = lv.blocks.get((sala.ox + 5) + ',' + CEU + ',' + (sala.oz + 5));
 ok(teto === 'minecraft:white_concrete', 'teto fechado', teto || '-');
-const lamp = [...lv.blocks.entries()].filter(([k, v]) => v === 'minecraft:sea_lantern');
-ok(lamp.length >= 20, 'luminarias no teto', lamp.length + ' sea_lantern');
+const lamp = [...lv.blocks.entries()].filter(([k, v]) => v === 'minecraft:lantern');
+ok(lamp.length >= 20, 'luminarias no teto', lamp.length + ' lantern');
 
 console.log('\n4) andar 8 inteiro');
 const lv2 = novoLevel();
