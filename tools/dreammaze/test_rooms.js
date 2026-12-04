@@ -158,10 +158,10 @@ console.log('\n4) determinismo');
 
 // ------------------------------------------------------------ 5. colagem --
 console.log('\n5) colagem dos blocos do .schem');
-function achaSala(floor) {
-  for (let rx = -20; rx < 20; rx++) for (let rz = -20; rz < 20; rz++) {
+function achaSala(floor, id) {
+  for (let rx = -60; rx < 60; rx++) for (let rz = -60; rz < 60; rz++) {
     const r = A.roomAt(rx, rz, floor);
-    if (r) return r;
+    if (r && (!id || r.id === id)) return r;
   }
   return null;
 }
@@ -206,8 +206,8 @@ function novoLevel() {
   };
 }
 {
-  const museu = achaSala(2);
-  const lib = achaSala(1);
+  const museu = achaSala(2, 'museu');
+  const lib = achaSala(1, 'biblioteca');
   ok(!!museu && museu.id === 'museu', 'andar 3 tem museu', museu ? museu.ox + ',' + museu.oz : '-');
   ok(!!lib && lib.id === 'biblioteca', 'andar 2 tem biblioteca', lib ? lib.ox + ',' + lib.oz : '-');
 
@@ -272,7 +272,7 @@ console.log('\n6) portas (a sala nao pode lacrar o labirinto)');
 // ------------------------------------------------------------- 7. escadas --
 console.log('\n7) nenhum poco de escada dentro da sala');
 {
-  const r = achaSala(1);
+  const r = achaSala(1, 'biblioteca');
   const lv = novoLevel();
   build(lv, r, 1);
   let dentro = 0;
@@ -313,7 +313,7 @@ console.log('\n9) baus da biblioteca viram bau de loot (papel "Carlito Pascoal" 
   }
 
   // colagem real: os 3 baus tem de sair com a loot table
-  const r = achaSala(1);
+  const r = achaSala(1, 'biblioteca');
   const lv = novoLevel();
   build(lv, r, 1);
   const def = roomsJson.find((d) => d.id === r.id);
@@ -344,7 +344,7 @@ console.log('\n9) baus da biblioteca viram bau de loot (papel "Carlito Pascoal" 
 // ------------------------------------------------- 10. quadros do museu ---
 console.log('\n10) quadros do museu (pintura e entidade, nao bloco)');
 {
-  const museu = achaSala(2);
+  const museu = achaSala(2, 'museu');
   const lv = novoLevel();
   build(lv, museu, 2);
   // as pinturas sao enfileiradas e criadas no tick (com execute in) — drena aqui
@@ -363,7 +363,7 @@ console.log('\n10) quadros do museu (pintura e entidade, nao bloco)');
   ok(faces.size >= 3, 'quadros nas 4 paredes', 'faces vistas: ' + [...faces].join(','));
 
   // a biblioteca nao recebe quadro
-  const lib = achaSala(1);
+  const lib = achaSala(1, 'biblioteca');
   const lv2 = novoLevel();
   build(lv2, lib, 1);
   while (DMZ.paintQ && DMZ.paintQ.length && guard++ < 200) A.drainPaintings(lv2.getServer());

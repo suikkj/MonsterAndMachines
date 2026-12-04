@@ -50,7 +50,7 @@ colunas visiveis (casca): 15630 (21.0% das paredes)
 por chunk: 25.0 colunas -> 500 blocos/andar -> 5001 blocos (10 andares, parede oca)
 por chunk com parede macica: 23808 blocos
 
-escrito: dreammaze.js (116350 bytes)
+escrito: dreammaze.js (233233 bytes)
 gerador flat: 35 camadas, laje do esgoto em -22, andares de 0 a 198, barreira em 220
 escrito: data/dreammaze/{dimension,dimension_type,worldgen/biome}
 escrito: data/dreammaze/loot_table/chests/biblioteca.json

@@ -1,0 +1,165 @@
+"""Valida TODAS as salas contra os jars do pack + invariantes estruturais."""
+import io
+import json
+import os
+import sys
+import zipfile
+
+MODS = r"C:/Users/lucas/curseforge/minecraft/Instances/Ato 2 - Entre Monstros e Máquinas Official/mods"
+CACHE = 'jar_index.json'
+VANILLA_EXTRA = {  # blocos vanilla que eu uso com props: (props permitidas e valores)
+}
+
+
+def indexa():
+    if os.path.exists(CACHE):
+        return json.load(io.open(CACHE, encoding='utf-8'))
+    idx = {}
+    for a in sorted(os.listdir(MODS)):
+        if not a.endswith('.jar'):
+            continue
+        try:
+            with zipfile.ZipFile(os.path.join(MODS, a)) as z:
+                for n in z.namelist():
+                    if n.startswith('assets/') and n.count('/') >= 3:
+                        p = n.split('/')
+                        idx.setdefault(p[1], {})[n] = a
+        except Exception:
+            pass
+    json.dump(idx, io.open(CACHE, 'w', encoding='utf-8'))
+    return idx
+
+
+def valida(idx, spec, cache_bs):
+    base = spec.split('[')[0]
+    ns, path = base.split(':', 1)
+    props = {}
+    if '[' in spec:
+        dentro = spec[spec.index('[') + 1:spec.rindex(']')]
+        for par in dentro.split(','):
+            if '=' in par:
+                k, v = par.split('=', 1)
+                props[k.strip()] = v.strip()
+    bs = 'assets/%s/blockstates/%s.json' % (ns, path)
+    jar = idx.get(ns, {}).get(bs)
+    if not jar:
+        if idx.get(ns, {}).get('assets/%s/models/item/%s.json' % (ns, path)):
+            return False, 'so item'
+        return None, 'vanilla/nao checavel'
+    chave = (jar, bs)
+    if chave not in cache_bs:
+        with zipfile.ZipFile(os.path.join(MODS, jar)) as z:
+            cache_bs[chave] = json.loads(z.read(bs).decode('utf-8', 'ignore'))
+    d = cache_bs[chave]
+    variantes = list(d.get('variants', {}).keys())
+    if 'multipart' in d:
+        achou = set()
+        for parte in d['multipart']:
+            when = parte.get('when')
+            conds = [when] if isinstance(when, dict) else (when.get('OR', []) if when else [])
+            for cond in conds:
+                for k, v in cond.items():
+                    achou.add((k, v if isinstance(v, str) else str(v)))
+        ruins = [(k, v) for k, v in props.items() if (k, v) not in achou and k not in {a[0] for a in achou}]
+        return (not ruins), ('props ok' if not ruins else 'prop invalida %s' % ruins)
+    if not props:
+        return True, 'ok'
+    for var in variantes:
+        pares = dict(p.split('=') for p in var.split(',') if '=' in p)
+        if all(pares.get(k) == v for k, v in props.items()):
+            return True, 'ok'
+    # diagnostico
+    for k, v in props.items():
+        valores = set()
+        for var in variantes:
+            pares = dict(p.split('=') for p in var.split(',') if '=' in p)
+            if k in pares:
+                valores.add(pares[k])
+        if not valores:
+            return False, 'nao tem property "%s"' % k
+        if v not in valores:
+            return False, '"%s=%s" invalido (aceita %s)' % (k, v, ','.join(sorted(valores))[:60])
+    return False, 'combinacao invalida'
+
+
+def main():
+    idx = indexa()
+    salas = json.load(io.open('rooms_data.json', encoding='utf-8'))
+    cache_bs = {}
+    problemas = 0
+    for r in salas:
+        W, H, L = r['w'], r['h'], r['l']
+        vals = []
+        for p in r['rle'].split(','):
+            c, v = p.split(':')
+            vals.extend([int(v)] * int(c))
+        pal = r['palette']
+        err = []
+        if len(vals) != W * H * L:
+            err.append('rle %d != volume %d' % (len(vals), W * H * L))
+        usados = set(vals)
+        if len(usados) != len(pal):
+            err.append('paleta com indice orfao (%d usados / %d)' % (len(usados), len(pal)))
+        # blocos: so os modded precisam existir; vanilla e' confiado
+        ruins = []
+        for spec in pal:
+            if spec == 'minecraft:air' or spec.startswith('minecraft:'):
+                continue
+            okv, msg = valida(idx, spec, cache_bs)
+            if okv is False:
+                ruins.append('%s (%s)' % (spec, msg))
+        if ruins:
+            err.append('%d bloco(s): %s' % (len(ruins), '; '.join(ruins[:3])))
+
+        def bloco(x, y, z):
+            return pal[vals[(y * L + z) * W + x]]
+
+        # portas abertas (4 vaos de 4x4)
+        # aberturas no perimetro (y 1..4). Minimo 8 = um vao de 2x4.
+        vao = 0
+        for y in range(1, 5):
+            for x in range(W):
+                if bloco(x, y, 0) == 'minecraft:air': vao += 1
+                if bloco(x, y, L - 1) == 'minecraft:air': vao += 1
+            for z in range(L):
+                if bloco(0, y, z) == 'minecraft:air': vao += 1
+                if bloco(W - 1, y, z) == 'minecraft:air': vao += 1
+        if vao < 8:
+            err.append('praticamente lacrada: %d aberturas no perimetro' % vao)
+        # parede sem furo fora dos vaos
+        furos = 0
+        for y in range(1, H - 1):
+            for x in range(W):
+                for z in (0, L - 1):
+                    fora = not (10 <= x <= 13 and 1 <= y <= 4)
+                    if fora and bloco(x, y, z) == 'minecraft:air': furos += 1
+            for z in range(L):
+                for x in (0, W - 1):
+                    fora = not (10 <= z <= 13 and 1 <= y <= 4)
+                    if fora and bloco(x, y, z) == 'minecraft:air': furos += 1
+        if furos > 8:            # janelinhas do .schem sao ok; buraco grande nao
+            err.append('%d furos na parede' % furos)
+        # teto fechado
+        buracos_teto = 0
+        for z in range(L):
+            for x in range(W):
+                if bloco(x, H - 1, z) == 'minecraft:air' and bloco(x, H - 2, z) == 'minecraft:air':
+                    buracos_teto += 1
+        if buracos_teto:
+            err.append('teto com %d buracos' % buracos_teto)
+        # piso: so os pocos podem ser ar
+        ar_piso = sum(1 for z in range(L) for x in range(W) if bloco(x, 0, z) == 'minecraft:air')
+        if ar_piso > 64:
+            err.append('piso com %d blocos de ar' % ar_piso)
+
+        if err:
+            problemas += 1
+            print('FALHA %-14s andar %d: %s' % (r['id'], r['floor'] + 1, ' | '.join(err)))
+        else:
+            print('OK    %-14s andar %d  %d solidos' % (r['id'], r['floor'] + 1, r['solid']))
+
+    print('\nRESULTADO: %s' % ('TODAS AS %d SALAS OK' % len(salas) if not problemas else '%d SALA(S) COM PROBLEMA' % problemas))
+    return 1 if problemas else 0
+
+
+sys.exit(main())

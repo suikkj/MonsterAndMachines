@@ -591,8 +591,32 @@
   var roomLootIdx = {}     // id -> { indiceDaPaleta: tabela }
   var roomStates = {}      // id -> [BlockState]
   var roomBlocks = {}      // id -> [indice da paleta] (decodificado do RLE)
-  var ROOM_BY_FLOOR = {}
-  for (var rd = 0; rd < ROOMS_DEF.length; rd++) ROOM_BY_FLOOR[ROOMS_DEF[rd].floor] = ROOMS_DEF[rd]
+  var ROOM_BY_FLOOR = {}      // andar -> [salas]
+  var ROOM_BY_ID = {}         // id -> sala
+  for (var rd = 0; rd < ROOMS_DEF.length; rd++) {
+    var rdf = ROOMS_DEF[rd]
+    if (!ROOM_BY_FLOOR[rdf.floor]) ROOM_BY_FLOOR[rdf.floor] = []
+    ROOM_BY_FLOOR[rdf.floor].push(rdf)
+    ROOM_BY_ID[rdf.id] = rdf
+  }
+
+  // sorteia a sala do andar de forma DETERMINISTICA pela regiao (mesma regiao =
+  // mesma sala). Peso opcional; sem peso, todas empatam.
+  function roomPick(f, h) {
+    var lista = ROOM_BY_FLOOR[f]
+    if (!lista || !lista.length) return null
+    if (lista.length === 1) return lista[0]
+    var total = 0, i, p
+    for (i = 0; i < lista.length; i++) total += (lista[i].peso || 1)
+    if (total <= 0) return lista[0]
+    var alvo = (h >>> 3) % total
+    for (i = 0; i < lista.length; i++) {
+      p = lista[i].peso || 1
+      alvo -= p
+      if (alvo < 0) return lista[i]
+    }
+    return lista[lista.length - 1]
+  }
 
   function decodeRoom(def) {
     if (roomBlocks[def.id]) return
@@ -629,13 +653,15 @@
 
   // sala sorteada para (regiao, andar)? determinista, 3% por regiao/andar
   function roomAt(rx, rz, f) {
-    var def = ROOM_BY_FLOOR[f]
-    if (!def) return null
+    if (!ROOM_BY_FLOOR[f] || !ROOM_BY_FLOOR[f].length) return null
     var key = rx + '_' + rz + '_' + f
     if (DMZ.roomCache[key] !== undefined) return DMZ.roomCache[key]
     var out = null
     var h = seedOf(rx, rz, f, 0x5A1A)
+    var def = null
     if ((h % 100) < ROOM_CHANCE) {
+      def = roomPick(f, h)
+      if (!def) return null
       var bx = Math.ceil((rx * ROOM_REGION) / CELLP) * CELLP
       var bz = Math.ceil((rz * ROOM_REGION) / CELLP) * CELLP
       var k1 = (h >>> 9) % 9
@@ -707,7 +733,8 @@
 
   // cola a fatia da sala que cai neste chunk e abre as portas
   function pasteRoom(level, r, cx, cz, f) {
-    var def = ROOM_BY_FLOOR[f]
+    var def = ROOM_BY_ID[r.id] || (ROOM_BY_FLOOR[f] && ROOM_BY_FLOOR[f][0])
+    if (!def) return 0
     decodeRoom(def)
     var arr = roomBlocks[r.id]
     var pal = roomStates[r.id]
@@ -1727,7 +1754,7 @@
     if (!lvl) return 0
     var players = server.getPlayerList().getPlayers()
     var feito = 0
-    for (var p = 0; p < players.size() && feito < 2; p++) {
+    for (var p = 0; p < players.size() && feito < 1; p++) {
       var pl = players.get(p)
       if (String(pl.level.dimension).indexOf('dreammaze') < 0) continue
       var pf = Math.floor((pl.y - PLATE) / FPITCH)
@@ -2150,7 +2177,7 @@
     buildBudgetMs: BUILD_BUDGET_MS, buildMaxPerTick: BUILD_MAX_PER_TICK,
     floors: FLOORS, fpitch: FPITCH, plate: PLATE, wallH: WALLH,
     cellp: CELLP, cells: CELLS, tile: TILE, seed: SEED, stairs: STAIRS_PER_TILE, height: HEIGHT,
-    roomRegion: ROOM_REGION, roomChance: ROOM_CHANCE, rooms: ROOMS_DEF,
+    roomRegion: ROOM_REGION, roomChance: ROOM_CHANCE, rooms: ROOMS_DEF, roomsByFloor: ROOM_BY_FLOOR,
     wallMix: WALL_MIX, floorMix: FLOOR_MIX,
     animLayerEvery: ANIM_LAYER_EVERY
   }

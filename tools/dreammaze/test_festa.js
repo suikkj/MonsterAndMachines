@@ -100,7 +100,7 @@ ok(!!festa && festa.w === 24 && festa.h === 20 && festa.l === 24, 'dimensoes 24x
   festa ? festa.w + 'x' + festa.h + 'x' + festa.l : '-');
 ok(!!festa && festa.loot && festa.loot['minecraft:chest'] === 'dreammaze:chests/aniversario',
   'tem tabela de loot propria', festa && festa.loot ? JSON.stringify(festa.loot) : '-');
-ok(C.rooms.filter((r) => r.floor === 7).length === 1, 'um unico tipo de sala no andar 8',
+ok(C.rooms.filter((r) => r.floor === 7).length === 3, 'tres salas no andar 8',
   C.rooms.filter((r) => r.floor === 7).map((r) => r.id).join(',') || '-');
 
 console.log('\n2) rle e paleta');
@@ -121,10 +121,10 @@ ok(festa.solid === vals.filter((v) => festa.palette[v] !== 'minecraft:air').leng
   'contagem de solidos confere', festa.solid);
 
 console.log('\n3) colagem no mundo');
-function achaSala(floor) {
-  for (let rx = -20; rx < 20; rx++) for (let rz = -20; rz < 20; rz++) {
+function achaSala(floor, id) {
+  for (let rx = -80; rx < 80; rx++) for (let rz = -80; rz < 80; rz++) {
     const r = A.roomAt(rx, rz, floor);
-    if (r) return r;
+    if (r && (!id || r.id === id)) return r;
   }
   return null;
 }
@@ -159,10 +159,10 @@ function build(level, r, f) {
   return { cx0, cz0, cx1, cz1 };
 }
 
-const sala = achaSala(7);
+const sala = achaSala(7, 'festa');
 ok(!!sala && sala.id === 'festa', 'andar 8 gera a sala de aniversario',
   sala ? sala.ox + ',' + sala.oz : '-');
-ok(!!sala && !achaSala(0), 'andar 1 nao tem sala', '-');
+ok(!!sala && achaSala(0, 'festa') === null, 'festa so no andar 8', '-');
 
 const lv = novoLevel();
 build(lv, sala, 7);

@@ -89,7 +89,8 @@
   chk('salas: 20% por regiao, so nos andares com sala', function () {
     var comSala = {}, n = 0, k;
     var salas = DMZ.cfg.rooms;
-    for (k = 0; k < salas.length; k++) { comSala[salas[k].floor] = 1; n++; }
+    for (k = 0; k < salas.length; k++) comSala[salas[k].floor] = 1;
+    for (k in comSala) n++;                 // n = andares com sala, nao salas
     var hits = 0, errado = 0;
     for (var f = 0; f < 10; f++) {
       for (var rx = 0; rx < 40; rx++) for (var rz = 0; rz < 40; rz++) {
