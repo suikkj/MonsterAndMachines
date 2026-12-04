@@ -1089,6 +1089,10 @@
       ' §7andar4 §f' + s.react4)
     msg(ctx, '§7eventos §f' + s.eventos + ' §7lampadas §f' + s.lampada + ' §7setor §f' + JSON.stringify(H.setor))
     msg(ctx, '§7placas §f' + s.placa + ' §7expedicao falsa §f' + s.falsa + ' §7separar §f' + s.separar + ' §7refaz §f' + s.refaz)
+    msg(ctx, '§7calmaria §f' + s.calmaria + ' §7relogio §f' + s.relogio + ' §7respiro §f' + s.respiro +
+      ' §7perseguicao §f' + s.perseguicao + ' §7fita §f' + s.fita)
+    msg(ctx, '§7voltar §f' + s.voltar + ' §7aguasobe §f' + s.aguasobe + ' §7nadarEscuro §f' + s.nadarEscuro +
+      ' §7correnteza §f' + s.correnteza + ' §7kids §f' + s.kids + ' §7voz §f' + s.voz + ' §7gaoler §f' + s.gaoler)
     return 1
   }
 
