@@ -199,14 +199,14 @@
   // ---- animacao de parede -------------------------------------------------
   var ANIM_LAYER_EVERY = 2    // ticks por camada (20 camadas = 2 s no total)
 
-  var SCAN_R = 8              // raio (chunks) que acompanha o jogador
+  var SCAN_R = 6              // raio (chunks) que acompanha o jogador (era 8)
   var SHIFT_PERIOD = 6000     // 5 min entre ondas de parede (era 40 s)
   var SHIFT_COOLDOWN = 7200   // 6 min por jogador (era 25 s)
   var SHIFT_WAVE = 2          // paredes que fecham na onda (e reabrem 5 s depois)
   var SHIFT_REOPEN = 100      // ticks ate reabrir (5 s)
   var SHIFT_MAX_DIST = 6      // raio em celulas ao redor do jogador (era 4)
-  var BUILD_BUDGET_MS = 12    // orcamento por tick para construir chunk-andares
-  var BUILD_MAX_PER_TICK = 4  // teto de chunk-andares por tick (~1.4k blocos cada)
+  var BUILD_BUDGET_MS = 28    // orcamento por tick para construir chunk-andares (era 12)
+  var BUILD_MAX_PER_TICK = 6  // teto de chunk-andares por tick (~1k blocos cada)
 
   // anel de 8 posicoes ao redor da coluna central do poco (ordem horaria)
   var RINGX = [0, 1, 2, 2, 2, 1, 0, 0]
@@ -360,6 +360,7 @@
   DMZ.stairN = DMZ.stairN | 0
   DMZ.session = DMZ.session || {}
   DMZ.built = DMZ.built || {}
+  DMZ.plates = DMZ.plates || {}
   DMZ.builtCount = DMZ.builtCount | 0
   DMZ.ver = DMZ.ver || {}
   DMZ.stats = DMZ.stats || { ev: 0, enq: 0, built: 0, miss: 0, skip: 0, err: 0 }
@@ -1142,6 +1143,11 @@
   // andar de baixo (f-1) e preservado, senao taparia a passagem.
   function buildPlate(level, cx, cz, f) {
     if (f < 0 || f >= FLOORS) return 0
+    // cada laje era construida DUAS vezes (como chao do andar f e como teto do
+    // f-1). Ela e' 1/3 de todo o custo de um chunk-andar, entao marca.
+    var pk = cx + ',' + cz + ',' + f
+    if (DMZ.plates[pk]) return 0
+    DMZ.plates[pk] = 1
     var bx = cx * 16
     var bz = cz * 16
     var tx = Math.floor(cx / TILE_CHUNKS)
@@ -1780,6 +1786,7 @@
 
   function loadMods(server) {
     DMZ.built = {}
+    DMZ.plates = {}
     DMZ.eff = {}
     DMZ.effCount = 0
     DMZ.gen = {}
@@ -1840,6 +1847,34 @@
   }
 
   // acompanha o jogador: enfileira o andar dele e o de baixo num raio fixo
+  // O chunk-andar em que o jogador esta NAO pode esperar a fila: ele ja ve o
+  // chunk (chao plano). Aqui ele e' construido na hora, no maximo 1 por tick.
+  function buildUnderPlayers(server) {
+    var lvl = dreamLevel(server)
+    if (!lvl) return 0
+    var players = server.getPlayerList().getPlayers()
+    var feito = 0
+    for (var p = 0; p < players.size() && feito < 2; p++) {
+      var pl = players.get(p)
+      if (String(pl.level.dimension).indexOf('dreammaze') < 0) continue
+      var pf = Math.floor((pl.y - PLATE) / FPITCH)
+      if (pf < -1) pf = -1
+      if (pf >= FLOORS) pf = FLOORS - 1
+      var ccx = Math.floor(pl.x) >> 4
+      var ccz = Math.floor(pl.z) >> 4
+      try {
+        if (alreadyBuilt(lvl, ccx, ccz, pf)) continue
+        lvl.getChunk(ccx, ccz)
+        buildFloor(lvl, ccx, ccz, pf)
+        markBuilt(ccx + ',' + ccz + ',' + pf)
+        resendNear(lvl, ccx, ccz)
+        DMZ.stats.urgent = (DMZ.stats.urgent | 0) + 1
+        feito++
+      } catch (e) { DMZ.stats.err++ }
+    }
+    return feito
+  }
+
   function scanAround(server) {
     var lvl = dreamLevel(server)
     if (!lvl) return
@@ -1855,12 +1890,15 @@
       if (pf >= FLOORS) pf = FLOORS - 1
       var ccx = Math.floor(pl.x) >> 4
       var ccz = Math.floor(pl.z) >> 4
-      for (var ff = pf; ff >= pf - 1; ff--) {
-        if (ff < 0) continue
-        for (var dx = -SCAN_R; dx <= SCAN_R; dx++) {
-          for (var dz = -SCAN_R; dz <= SCAN_R; dz++) {
+      // anel a anel: o que esta embaixo do jogador entra na fila primeiro e o
+      // resto vai chegando. O andar de baixo so nos aneis de perto.
+      for (var rr = 0; rr <= SCAN_R; rr++) {
+        for (var dx = -rr; dx <= rr; dx++) {
+          for (var dz = -rr; dz <= rr; dz++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== rr) continue
             try { if (!src.hasChunk(ccx + dx, ccz + dz)) continue } catch (e2) { continue }
-            enqueue(ccx + dx, ccz + dz, ff)
+            enqueue(ccx + dx, ccz + dz, pf)
+            if (rr <= 2 && pf - 1 >= 0) enqueue(ccx + dx, ccz + dz, pf - 1)
           }
         }
       }
@@ -1919,6 +1957,7 @@
       }
       delete DMZ.queue[k]
       DMZ.queueN--
+      var tItem = Date.now()
       var key = e[0] + ',' + e[1] + ',' + e[2]
       try {
         if (!alreadyBuilt(lvl, e[0], e[1], e[2])) {
@@ -1929,6 +1968,7 @@
           DMZ.stats.skip++
         }
         markBuilt(key)
+        DMZ.stats.msLast = (DMZ.stats.msLast | 0) + (Date.now() - tItem)
       } catch (err) {
         DMZ.stats.err++
         console.error('[DreamMaze] build ' + key + ': ' + err)
@@ -2223,6 +2263,7 @@
     DMZ.stairs = {}
     DMZ.stairN = 0
     DMZ.built = {}
+    DMZ.plates = {}
     DMZ.builtCount = 0
     DMZ.dirty = true
     saveMods(server)
@@ -2381,8 +2422,19 @@
       if (stalled) DMZ.stats.stall = (DMZ.stats.stall | 0) + 1
       if (!DMZ.inited) { DMZ.inited = true; loadMods(server) }
       if (tc % 100 === 0) saveMods(server)
+      // 1) o chunk em que o jogador esta sai na hora (sem chao plano embaixo)
+      if (!stalled && tc % 5 === 0) { try { buildUnderPlayers(server) } catch (eu) { DMZ.stats.err++ } }
       if (tc % 20 === 0) scanAround(server)
+      // 2) o resto entra pela fila, com orcamento por tick
       if (DMZ.queueN > 0 && !stalled) drainQueue(server)
+      // 3) medidor: de vez em quando diz no log quanto a fila esta custando
+      if (tc % 200 === 0 && DMZ.queueN > 40) {
+        console.info('[DreamMaze] fila=' + DMZ.queueN + ' construidos=' + DMZ.stats.built +
+          ' urgentes=' + (DMZ.stats.urgent | 0) +
+          ' ms_desde_ultimo_aviso=' + (DMZ.stats.msLast | 0) +
+          ' stalls=' + (DMZ.stats.stall | 0))
+        DMZ.stats.msLast = 0
+      }
       try { stepAnims() } catch (ea) { DMZ.stats.err++ }
       if (DMZ.reopenQ && DMZ.reopenQ.length) {
         var fq = []

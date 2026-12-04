@@ -103,10 +103,11 @@ const server = {
   getAllLevels() { return listaLevels; },
   getLevel() { return lvl; },
   runCommandSilent() { return 1; },
+  tickCount: 0,
   persistentData: { _m: {}, getString() { return ''; }, putString() { }, putInt() { }, getInt() { return 0; } },
 };
 
-function passo(n) { for (let i = 0; i < n; i++) for (const fn of tickFns) fn({ server }); }
+function passo(n) { for (let i = 0; i < n; i++) { server.tickCount = (server.tickCount | 0) + 1; for (const fn of tickFns) fn({ server }); } }
 function carregaChunk(cx, cz) {
   const h = handlers['net.neoforged.neoforge.event.level.ChunkEvent$Load'];
   if (!h) throw new Error('handler de ChunkEvent.Load nao registrado');
@@ -149,7 +150,27 @@ ok(temPiso, 'piso do esgoto em y=-22', temPiso ? 'ok' : 'NAO');
 ok(temTeto, 'teto do esgoto em y=-1', temTeto ? 'ok' : 'NAO');
 ok(temAgua, 'canais de agua no esgoto', temAgua ? 'ok' : 'NAO');
 
-console.log('\n3) fila');
+console.log('\n3) construcao imediata do chunk do jogador');
+{
+  const lv3 = novoLevel();
+  const p3 = novoPlayer(100.5, 46.5, 100.5, lv3);
+  server.getPlayerList = () => ({ getPlayers: () => ({ size: () => 1, get: () => p3 }) });
+  server.getAllLevels = () => ({ iterator: () => { let i = 0; return { hasNext: () => i < 1, next: () => (i++, lv3) }; } });
+  server.getLevel = () => lv3;
+  const urgenAntes = DMZ.stats.urgent | 0;
+  passo(10);
+  const y0 = 2 * 22 + 2;                     // primeiro bloco acima da laje do andar 3
+  let parede = 0;
+  for (const [k, id] of lv3.blocos) {
+    const y = parseInt(k.split(',')[1], 10);
+    if (y >= y0 && y <= y0 + 18 && id !== 'minecraft:air') parede++;
+  }
+  ok(parede > 0, 'chunk do jogador construido sem esperar a fila', parede + ' blocos');
+  ok((DMZ.stats.urgent | 0) > urgenAntes, 'via caminho urgente', (DMZ.stats.urgent | 0) - urgenAntes + ' builds');
+  ok(Object.keys(DMZ.plates).length > 0, 'lajes marcadas (nao reconstroi 2x)', Object.keys(DMZ.plates).length + ' lajes');
+}
+
+console.log('\n4) fila');
 ok(DMZ.queueN === 0, 'fila drenada', DMZ.queueN + ' pendentes');
 ok(!DMZ.built['2,2,-1'] === false, 'esgoto marcado como construido', String(DMZ.built['2,2,-1']));
 
