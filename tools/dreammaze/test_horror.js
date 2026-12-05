@@ -437,6 +437,21 @@ console.log('15) frequencia da expedicao falsa');
   ok(H.stats.foot > 0 || H.stats.kids >= 0, 'outros eventos continuam normalmente', 'foot=' + H.stats.foot);
 }
 
+console.log('15b) /horror list cobre todos os eventos');
+{
+  const cats = H.categorias || [];
+  const todos = [];
+  for (const [, lista] of cats) for (const e of lista) todos.push(e);
+  const uniq = new Set(todos);
+  const evSet = new Set(H.eventosTeste);
+  const faltando = H.eventosTeste.filter((e) => !uniq.has(e));
+  const sobrando = todos.filter((e) => !evSet.has(e));
+  ok(faltando.length === 0, 'todo evento aparece em alguma categoria', faltando.join(',') || 'ok');
+  ok(sobrando.length === 0, 'nenhuma categoria cita evento inexistente', sobrando.join(',') || 'ok');
+  ok(todos.length === uniq.size, 'nenhum evento em duas categorias', todos.length + ' itens / ' + uniq.size + ' unicos');
+  ok(cats.length >= 4, 'pelo menos 4 categorias', cats.length);
+}
+
 console.log('16) cadencia geral (sem spam)');
 {
   const lv = novoLevel();
@@ -447,7 +462,10 @@ console.log('16) cadencia geral (sem spam)');
   H.stats.eventos = 0;
   passo(24000, srv);                                        // 20 minutos
   const ev = H.stats.eventos;
-  ok(ev >= 3 && ev <= 16, 'eventos em 20 min: 3 a 16', ev + ' eventos (~1 a cada ' + Math.round(1200 / Math.max(ev, 1)) + ' s)');
+  // EV_MIN=5400, EV_MAX=12600 (4,5-10,5 min) e GAP_GLOBAL=2700: em 20 min
+// espera-se 1 a 4 eventos para um jogador. A faixa antiga (3..16) era do
+// ritmo de 90 s que foi revertido por ser spam.
+ok(ev >= 1 && ev <= 5, 'eventos em 20 min: 1 a 5', ev + ' eventos (~1 a cada ' + Math.round(1200 / Math.max(ev, 1)) + ' s)');
 
   // tres jogadores: o gate global impede triplicar
   const l2 = novoLevel();
@@ -594,8 +612,10 @@ console.log('20) welcome back (placa depois de morrer)');
   H.mortes['WB'] = { dia: 42 };
   const antes = srv.comandos.length;
   passo(20, srv);                          // primeiro tick detecta a dimensao
-  const cmdWB = srv.comandos.slice(antes).filter((c) => c.indexOf('data merge block') >= 0);
-  ok(cmdWB.length === 1, 'placa de boas-vindas colocada', cmdWB.length + ' data merge');
+  // filtra pelo TEXTO da placa: outros eventos (visita de chunk) tambem emitem
+  // 'data merge block', e contar todos media a placa errada
+  const cmdWB = srv.comandos.slice(antes).filter((c) => c.indexOf('Bem-vindo de volta') >= 0);
+  ok(cmdWB.length === 1, 'placa de boas-vindas colocada', cmdWB.length + ' placa(s)');
   ok(cmdWB.length && cmdWB[0].indexOf('Bem-vindo de volta') >= 0, 'texto de retorno', 'ok');
   ok(cmdWB.length && cmdWB[0].indexOf('dia 42') >= 0, 'mostra o dia da morte', 'ok');
   ok(H.stats.voltar >= 1, 'contador', H.stats.voltar);
@@ -605,7 +625,7 @@ console.log('20) welcome back (placa depois de morrer)');
 console.log('\n14) /horror test <evento> <jogador>');
 {
   const evs = H.eventosTeste || [];
-  ok(evs.length === 28, '28 eventos no comando', evs.length);
+  ok(evs.length === 29, '29 eventos no comando', evs.length);
 
   const lvA = novoLevel();
   const alvo = novoPlayer('Undy55', 100.5, 46.5, 100.5, lvA);

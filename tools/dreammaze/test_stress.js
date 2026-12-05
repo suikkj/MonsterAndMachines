@@ -179,7 +179,9 @@ for (const k of Object.keys(H.stats)) if (typeof H.stats[k] === 'number') H.stat
 
 let picoAgua = 0;
 let ticks = 0;
-const TOTAL = 108000;                 // 6 h de jogo (20 ticks/s)
+// 12 h: com EV_MIN/EV_MAX de 4,5-10,5 min (o ritmo sem spam) 6 h davam
+// amostra curta demais para os 8 eventos do pool do esgoto aparecerem todos.
+const TOTAL = 216000;                 // 12 h de jogo (20 ticks/s)
 const passoBloco = 600;               // relatorio a cada 30 s
 for (let bloco = 0; bloco < TOTAL / passoBloco; bloco++) {
   passo(passoBloco, srv);
@@ -222,6 +224,12 @@ ok(H.agua === null, 'estado da enchente limpo', H.agua ? 'preso' : 'ok');
 const novos = ['calmaria', 'relogio', 'respiro', 'perseguicao', 'fita', 'aguasobe', 'nadarEscuro', 'correnteza'];
 const disparados = new Set(H.log);
 const zerados = novos.filter((k) => !disparados.has(k));
+if (process.env.DBG) {
+  const cont = {};
+  for (const e of H.log) cont[e] = (cont[e] || 0) + 1;
+  console.log('   DBG log: ' + JSON.stringify(cont));
+  console.log('   DBG stats: fita=' + H.stats.fita + ' nadar=' + H.stats.nadarEscuro + ' aguasobe=' + H.stats.aguasobe);
+}
 ok(zerados.length === 0, 'todos os eventos novos dispararam em 6 h', zerados.length ? 'faltou: ' + zerados.join(',') : 'todos');
 
 if (process.env.DBG) {

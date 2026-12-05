@@ -450,9 +450,9 @@
   var FALSA_MIN = 24000       // 20 min
   var FALSA_MAX = 48000       // 40 min
   // 20 ticks = 1 s
-  var EV_MIN = 1800           // 90 s entre eventos de um mesmo jogador
-  var EV_MAX = 4200           // 210 s
-  var GAP_GLOBAL = 900        // 45 s entre QUALQUER evento, no servidor todo
+  var EV_MIN = 5400           // 4,5 min entre eventos de um mesmo jogador
+  var EV_MAX = 12600          // 10,5 min
+  var GAP_GLOBAL = 2700       // 2,25 min entre QUALQUER evento, no servidor todo
   var REFAZ_GAP = 9600        // 8 min
   var REPAINT_GAP = 6000      // 5 min
   var PLACA_GAP = 14400       // 12 min
@@ -675,6 +675,7 @@
 
   // ---------------------------------------------- fita (tape hiss) --------
   function fita(l, p) {
+    try { H.log.push('fita'); if (H.log.length > 400) H.log.splice(0, 200) } catch (eL) { }
     snd(l, p.x, p.y, p.z, 'minecraft:block.fire.ambient', 0.35, 0.55)
     snd(l, p.x, p.y, p.z, 'minecraft:ambient.cave', 0.3, 0.45)
     H.stats.fita++
@@ -697,8 +698,10 @@
     if (!agua) return false
     var px = Math.floor(p.x)
     var pz = Math.floor(p.z)
-    var R = 9
-    var yTop = -1
+    // salao do esgoto v3 tem 22 de largura: R=14 cobre o jogador e a volta.
+    // yTop=-2 porque -1 e' o teto solido (nao ha o que inundar la).
+    var R = 14
+    var yTop = -2
     var y0 = -20
     var SUBIDA = 8          // 8 ticks por camada (~7,5 s para encher)
     var DESCIDA = 6         // 6 ticks por camada
@@ -757,8 +760,10 @@
 
   // ---------------------------------------------- nadar no escuro ---------
   function nadarEscuro(l, p) {
-    var lant = lanternState()
-    if (!lant) return false
+    // Guarda o estado REAL de cada lanterna e restaura com ele: nao depende de
+    // stateOfSpec (que pode nao existir) e preserva 'hanging' em jogo.
+    var arL = arState()
+    if (!arL) return false
     var px = Math.floor(p.x), pz = Math.floor(p.z)
     var x, y, z, st, id
     var apagadas = []
@@ -766,13 +771,14 @@
       for (z = pz - 8; z <= pz + 8; z++) {
         for (y = -22; y <= -1; y++) {
           st = bst(l, x, y, z)
-          if (!st) continue
-          try { id = String(st.getBlock().builtInRegistryHolder().key().location()) } catch (e) { continue }
-          if (id !== 'minecraft:lantern') continue
-          var arL = arState()
-          if (!arL) return false
-          apagadas.push([x, y, z])
-          try { l.setBlock(new BP(x, y, z), arL, 3) } catch (e2) { }
+          if (!st || (st.isAir && st.isAir())) continue
+          try { id = String(st.getBlock().builtInRegistryHolder().key().location()) }
+          catch (e) {
+            try { id = String(st.getBlock().id) } catch (e2) { continue }
+          }
+          if (id.indexOf('minecraft:lantern') !== 0) continue
+          apagadas.push([x, y, z, st])
+          try { l.setBlock(new BP(x, y, z), arL, 3) } catch (e3) { }
         }
       }
     }
@@ -780,7 +786,7 @@
     later(360, function () {
       var q
       for (q = 0; q < apagadas.length; q++) {
-        try { l.setBlock(new BP(apagadas[q][0], apagadas[q][1], apagadas[q][2]), lant, 3) } catch (e3) { }
+        try { l.setBlock(new BP(apagadas[q][0], apagadas[q][1], apagadas[q][2]), apagadas[q][3], 3) } catch (e4) { }
       }
     })
     H.stats.nadarEscuro++
@@ -798,9 +804,11 @@
       later(i * 2, (function () {
         return function () {
           var bx = Math.floor(p.x), bz = Math.floor(p.z)
-          var canalZ = modH(bx, 12) >= 4 && modH(bx, 12) <= 6
-          var nx = canalZ ? p.x : p.x + dir * 0.55
-          var nz = canalZ ? p.z + dir * 0.55 : p.z
+          // esgoto v3: o corredor aberto e' o salao de 22. Empurra no eixo
+          // que tem espaco livre a frente (a malha de 12 nao existe mais).
+          var livreX = !A.sewWallAt(bx + 3 * dir, bz)
+          var nx = livreX ? p.x + dir * 0.55 : p.x
+          var nz = livreX ? p.z : p.z + dir * 0.55
           if (!ar(l, Math.floor(nx), Math.floor(p.y), Math.floor(nz))) return
           if (!ar(l, Math.floor(nx), Math.floor(p.y) + 1, Math.floor(nz))) return
           try { p.teleportTo(nx, p.y, nz) } catch (e) { }
@@ -961,8 +969,11 @@
     if (f === 5) { pool.push('desaba', 'desaba', 'foot', 'heart', 'refaz', 'perseguicao'); }
     if (f >= 6) { pool.push('desaba', 'escuro', 'voz', 'heart', 'refaz', 'perseguicao'); }
     if (f === CFG.lampFloor) { pool.push('lampada', 'lampada'); }
-    if (f === -1) {                       // esgoto tem pool proprio
-      pool = ['pingo', 'pingo', 'pingo', 'amb', 'nadarEscuro', 'correnteza', 'aguasobe', 'respiro']
+    if (f === -1) {
+      // ESGOTO tem pool proprio e NAO passa pela logica de setor: ela trocava
+      // o pool inteiro por ['foot','amb','heart'], e correnteza/aguasobe/
+      // nadarEscuro nunca podiam ser sorteados para quem estava no esgoto.
+      return ['pingo', 'pingo', 'pingo', 'amb', 'nadarEscuro', 'correnteza', 'aguasobe', 'respiro']
     }
     // setores: perto da entrada o susto e raro e leve; longe, pesado
     if (setor === 0) {
@@ -1199,10 +1210,28 @@
   var Commands = Java.loadClass('net.minecraft.commands.Commands')
   var StrArg = Java.loadClass('com.mojang.brigadier.arguments.StringArgumentType')
 
+  // ordem por CATEGORIA (som -> visual -> estrutura -> esgoto -> meta)
+  var CATEGORIAS = [
+    ['SOM', ['foot', 'heart', 'voz', 'kids', 'janela', 'pingo', 'amb', 'gaoler']],
+    ['VISUAL', ['cego', 'escuro', 'texto', 'instavel', 'lampada', 'placa', 'falsa']],
+    ['ESTRUTURA', ['desaba', 'repaint', 'separar', 'refaz', 'perseguicao', 'fita']],
+    ['ESGOTO', ['aguasobe', 'nadarEscuro', 'correnteza', 'respiro']],
+    ['META', ['calmaria', 'relogio', 'voltar', 'sono']]
+  ]
+
+  function listCmd(ctx) {
+    msg(ctx, '§5Eventos de horror (§7' + EVENTOS_TESTE.length + '§5):')
+    for (var ci = 0; ci < CATEGORIAS.length; ci++) {
+      msg(ctx, '§7' + CATEGORIAS[ci][0] + '§8: §f' + CATEGORIAS[ci][1].join(', '))
+    }
+    msg(ctx, '§8/horror test <evento> [jogador|@a]')
+    return 1
+  }
+
   var EVENTOS_TESTE = ['foot', 'kids', 'heart', 'voz', 'janela', 'cego', 'gaoler', 'escuro',
     'desaba', 'repaint', 'calmaria', 'relogio', 'respiro', 'perseguicao', 'fita', 'pingo',
     'aguasobe', 'nadarEscuro', 'correnteza', 'voltar', 'texto', 'instavel', 'lampada',
-    'placa', 'falsa', 'separar', 'refaz', 'sono']
+    'placa', 'falsa', 'separar', 'refaz', 'sono', 'amb']
 
   // /horror test <evento> [alvo]   -- alvo = nick ou @a
   function montaTeste(C) {
@@ -1210,10 +1239,23 @@
     var i
     for (i = 0; i < EVENTOS_TESTE.length; i++) {
       (function (ev) {
+        var argAlvo = Commands.argument('alvo', StrArg.word())
+        // tab-completion e' opcional: se a API nao existir, o comando ainda
+        // registra (perder o /horror inteiro por causa de sugestao seria pior)
+        try {
+          argAlvo = argAlvo.suggests(function (ctx, b) {
+            try {
+              var ss = servidorDo(ctx)
+              var tt = jogadoresOnline(ss)
+              for (var q = 0; q < tt.length; q++) b.suggest(nome(tt[q]))
+              b.suggest('@a')
+            } catch (esg) { }
+            return b.buildFuture()
+          })
+        } catch (eSug) { }
         no.then(C.literal(ev)
           .executes(function (ctx) { return testCmd(ctx, ev) })
-          .then(Commands.argument('alvo', StrArg.word())
-            .executes(function (ctx) { return testCmd(ctx, ev) })))
+          .then(argAlvo.executes(function (ctx) { return testCmd(ctx, ev) })))
       })(EVENTOS_TESTE[i])
     }
     return no
@@ -1228,6 +1270,7 @@
         .then(C.literal('on').executes(function (ctx) { H.on = true; msg(ctx, '§5Terror: LIGADO'); return 1 }))
         .then(C.literal('off').executes(function (ctx) { H.on = false; msg(ctx, '§5Terror: DESLIGADO'); return 1 }))
         .then(C.literal('status').executes(function (ctx) { return statusCmd(ctx) }))
+        .then(C.literal('list').executes(function (ctx) { return listCmd(ctx) }))
         .then(montaTeste(C))
     )
   })
@@ -1275,6 +1318,7 @@
   H.test = susto          // usado pelos testes automatizados
   H.testCmd = testCmd
   H.eventosTeste = EVENTOS_TESTE
+  H.categorias = CATEGORIAS
 
   console.info('[Horror] carregado — /horror on|off|status|test <evento>')
 

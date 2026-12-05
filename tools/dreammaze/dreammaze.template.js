@@ -64,6 +64,8 @@
   }
 
   var NARROW_FLOOR = 4        // andar 5: corredores de 1 bloco
+  // cultivo: nunca sobrescrito por recolagem (o jogador colhe e replanta)
+  var CULTIVO_RE = /farmland|wheat|carrots|potatoes|beetroots|pumpkin_stem|melon_stem|sugar_cane/
   var SEWAGE_Y0 = -22         // esgoto: piso (abaixo do Y:0)
   var SEWAGE_TOP = -1         // esgoto: teto, logo abaixo da laje do andar 1
   var SEWAGE_STEP = 12        // ritmo dos pilares/canais
@@ -193,7 +195,36 @@
   var SEW_CEIL = stateOf('minecraft:stone_bricks')
   var SEW_PILLAR = stateOf('minecraft:deepslate_tiles')
   var SEW_WATER = stateOf('minecraft:water')
-  var SEW_LIGHT = stateOf('minecraft:lantern')
+  var SEW_LIGHT = null
+  try { SEW_LIGHT = stateOfSpec('minecraft:lantern[hanging=true]') } catch (eSL) { SEW_LIGHT = stateOf('minecraft:lantern') }
+  // ESGOTO v3: labirinto proprio, de saloes. Celula de 24 (2x2 chunks), parede
+  // de 2, salao de 22 e passagem de 4. Nada a ver com a malha de 12 dos andares.
+  var SEW_CELL = 24
+  var SEW_WALL = 2
+  var SEW_MARK = stateOf('minecraft:polished_deepslate')   // marca do layout v3
+
+  // Conectividade GARANTIDA por construcao (o sorteio de 26% solidas + 70%
+  // de portas fragmentava em ilhas: 14 de 284 saloes num componente):
+  //   - a porta OESTE de toda celula e' sempre aberta -> cada linha e' corredor;
+  //   - a porta NORTE abre em toda coluna multipla de 4 -> corredores verticais
+  //     ligam todas as linhas;
+  //   - 30% de portas norte extras viram atalhos (nao arvore pura).
+  function sewWallAt(x, z) {
+    var ci = Math.floor(x / SEW_CELL)
+    var cj = Math.floor(z / SEW_CELL)
+    var lx = mod(x, SEW_CELL)
+    var lz = mod(z, SEW_CELL)
+    if (lx >= SEW_WALL && lz >= SEW_WALL) return false      // salao aberto
+    if (lx < SEW_WALL) {
+      // parede oeste: porta sempre aberta (faixa 9..12)
+      return !(lz >= 9 && lz <= 12)
+    }
+    // parede norte: ligacao garantida a cada 4 colunas, + 30% de atalho
+    var abre = (mod(ci, 4) === 0) || (hash3(ci, 44, cj, 0x5E5) % 100 < 30)
+    if (!abre) return true
+    return !(lx >= 9 && lx <= 12)
+  }
+
   for (var fmk in FLOOR_MIX) {
     var fmix = FLOOR_MIX[fmk]
     for (var fmi = 0; fmi < fmix.length; fmi++) fmix[fmi].st = stateOf(fmix[fmi].id)
@@ -285,6 +316,16 @@
   DMZ.plates = {}
   DMZ.retry = {}
   DMZ.lootGasto = DMZ.lootGasto || {}
+  // 'f:cx,cz' -> 1: chunk ja recebeu a sala. Fonte de verdade PERSISTIDA: a
+  // sonda no mundo falhava quando o jogador quebrava a parede e o chunk era
+  // repintado, fazendo o cultivo "ir e voltar". Vive no persistentData.
+  DMZ.pasted = DMZ.pasted || {}
+  DMZ.pastedN = DMZ.pastedN | 0
+  DMZ.dirtyPasted = DMZ.dirtyPasted || false
+  DMZ.pastSave = DMZ.pastSave | 0
+  // ligado pelo drainQueue quando a entrada da fila tem force (e[4]).
+  // Sem isto o rebuild nao conseguia restaurar o que foi quebrado.
+  DMZ.forceNow = false
   DMZ.roomCache = {}
   DMZ.roomN = 0
   DMZ.lvl = null
@@ -816,6 +857,28 @@
           // qualquer bloco do interior que o jogador ja quebrou nao volta
           // (bau, ouro do pedestal, movel, maquina): senao vira farm de bloco
           if (DMZ.lootGasto && DMZ.lootGasto[x + ',' + (y0 + ry) + ',' + z]) continue
+          // COLAGEM NAO DESTRUTIVA. Regras:
+          //  - ry === 0 e' o PISO: sempre cola (senao o moss do gerador flat
+          //    fica para sempre e o "corredor de grama" nao sai);
+          //  - camadas de cima: sem force, respeita o que ja esta no mundo
+          //    (cultivo colhido, movel posto/quebrado pelo jogador);
+          //  - force (rebuild) restaura tudo.
+          var ehCasca = (ry === 0 || ry >= (r.ceiling || 11) ||
+                        rx2 === 0 || rx2 === r.w - 1 || rz2 === 0 || rz2 === r.l - 1)
+          // INTERIOR de um chunk ja colado: nao repinta NADA sem force.
+          // Ar no interior e' ambiguo (nunca colado x jogador colheu); a marca
+          // persistida e' o unico jeito de distinguir. Era aqui que o trigo
+          // voltava a cada carga de chunk.
+          if (!DMZ.forceNow && !ehCasca && foiPasted(cx, cz, f)) continue
+          if (!DMZ.forceNow && !ehCasca) {
+            var cur0 = null
+            try { cur0 = level.getBlockState(new BP(x, y0 + ry, z)) } catch (e0p) { cur0 = null }
+            if (cur0 != null && !cur0.isAir()) {
+              var id0 = String(idDe(cur0))
+              if (CULTIVO_RE.test(id0)) continue
+              if (!mesmoBloco(cur0, st)) continue
+            }
+          }
           if (ehContainer(st)) {
             // se a sala for colada de novo (chunk recarregado), NAO recria o
             // bau: recriar zerava o conteudo e o bau voltava com loot novo
@@ -1104,6 +1167,18 @@
     return out
   }
 
+  function chavePasted(cx, cz, f) { return f + ':' + cx + ',' + cz }
+
+  function markPasted(cx, cz, f) {
+    if (DMZ.pastedN > 50000) { DMZ.pasted = {}; DMZ.pastedN = 0 }
+    var k = chavePasted(cx, cz, f)
+    if (!DMZ.pasted[k]) { DMZ.pasted[k] = 1; DMZ.pastedN++; DMZ.dirtyPasted = true }
+  }
+
+  function foiPasted(cx, cz, f) {
+    return !!DMZ.pasted[chavePasted(cx, cz, f)]
+  }
+
   function markBuilt(key) {
     if (DMZ.builtCount > 60000) { DMZ.built = {}; DMZ.builtCount = 0 }
     DMZ.built[key] = 1
@@ -1113,12 +1188,14 @@
   // sonda: o andar f deste chunk ja foi construido?
   function alreadyBuilt(level, cx, cz, f) {
     if (f === -1) {
-      // esgoto: sonda o TETO (SEWAGE_TOP). O piso em SEWAGE_Y0 nao serve: o
-      // gerador flat ja poe a laje de pedra ali, entao a sonda lia "pronto"
-      // e o esgoto nunca era construido.
+      if (foiPasted(cx, cz, -1)) return true
+      // esgoto v3: a marca fica no canto do chunk, na camada do teto. Esgoto
+      // antigo (grade de 12) nao tem essa marca e sera reconstruido.
       try {
-        var sp = new BP(cx * 16 + 5, SEWAGE_TOP, cz * 16 + 5)
-        return !level.getBlockState(sp).isAir()
+        var sp = new BP(cx * 16, SEWAGE_TOP, cz * 16)
+        var stS = level.getBlockState(sp)
+        if (!stS || stS.isAir()) return false
+        return String(idDe(stS)).indexOf('polished_deepslate') >= 0
       } catch (e) {
         return false
       }
@@ -1126,6 +1203,18 @@
     if (f < 0 || f >= FLOORS) return true
     var bx = cx * 16
     var bz = cz * 16
+    // chunk ja colado nesta sessao de mundo: nao repinta NUNCA (a menos que a
+    // laje esteja crua, o que indica colagem antiga incompleta). Era a falta
+    // desta marca que fazia o cultivo voltar a cada carga de chunk.
+    if (foiPasted(cx, cz, f)) {
+      try {
+        if (!placaCrua(level, cx, cz, f)) return true
+        // marca + laje crua: colagem antiga incompleta. Repinta no maximo 3x
+        // e depois aceita, senao vira loop de repintura (o que trazia o cultivo).
+        var kR = cx + ',' + cz + ',' + f
+        if ((DMZ.retry[kR] | 0) >= 3) return true
+      } catch (ePst) { return true }
+    }
     var tx = Math.floor(cx / TILE_CHUNKS)
     var tz = Math.floor(cz / TILE_CHUNKS)
     // piso cru (moss do flat) = nao construido, mesmo com parede em pe.
@@ -1303,6 +1392,7 @@
     buildTrees(level, cx, cz, f)
     if (f !== NARROW_FLOOR) buildChests(level, cx, cz, f, bits)
     buildLamps(level, cx, cz, f, bits)
+    markPasted(cx, cz, f)
     return n
   }
 
@@ -1337,46 +1427,59 @@
   }
 
   // usado pelas ferramentas de verificacao: constroi o chunk inteiro
-  // ---- esgoto: andar unico abaixo do Y:0 ---------------------------------
-  // Corredores largos, piso de tijolo/lama, canais de agua a cada SEWAGE_STEP
-  // e pilares. Acesso: poco d'agua de 1x1 no centro do tile, que atravessa a
-  // laje do andar 1 (o jogador desce nadando e volta subindo).
+  // ---- esgoto v3: labirinto de saloes, agua rasa e teto selado -----------
+  // Diferente dos andares de cima: salao de 22, parede de 2, passagem de 4,
+  // 20 de altura. A agua sobe pelo evento 'aguasobe' e sufoca quem fica
+  // embaixo; o poco de acesso e' a saida.
   function buildSewage(level, cx, cz) {
     var bx = cx * 16
     var bz = cz * 16
     var y = SEWAGE_Y0
-    var n = 0, lx, lz, x, z, mat, canal
+    var n = 0, lx, lz, x, z, mat, py
     for (lx = 0; lx < 16; lx++) {
       for (lz = 0; lz < 16; lz++) {
         x = bx + lx
         z = bz + lz
-        mat = SEW_FLOOR[hash3(x, 7, z, 0x5E1) % SEW_FLOOR.length]
-        level.setBlock(new BP(x, y, z), mat, 2)
-        level.setBlock(new BP(x, y + 1, z), mat, 2)
-        level.setBlock(new BP(x, SEWAGE_TOP, z), SEW_CEIL, 2)
-        // canal de agua: faixa de 3 blocos a cada SEWAGE_STEP
-        canal = (mod(x, SEWAGE_STEP) >= 4 && mod(x, SEWAGE_STEP) <= 6) ||
-                (mod(z, SEWAGE_STEP) >= 4 && mod(z, SEWAGE_STEP) <= 6)
-        if (canal) level.setBlock(new BP(x, y + 2, z), SEW_WATER, 2)
-        else level.setBlock(new BP(x, y + 2, z), AIR, 2)
-        // pilares nos cantos da grade
-        if (mod(x, SEWAGE_STEP) === 0 && mod(z, SEWAGE_STEP) === 0) {
-          for (var py = y; py <= SEWAGE_TOP; py++) level.setBlock(new BP(x, py, z), SEW_PILLAR, 2)
-          if (hash3(x, 9, z, 0x5E2) % 3 === 0) level.setBlock(new BP(x, y + 8, z), SEW_LIGHT, 2)
-        }
         n++
+        if (sewWallAt(x, z)) {
+          mat = SEW_FLOOR[hash3(x, 7, z, 0x5E1) % SEW_FLOOR.length]
+          for (py = y; py <= SEWAGE_TOP; py++) level.setBlock(new BP(x, py, z), mat, 2)
+          continue
+        }
+        level.setBlock(new BP(x, y, z), SEW_FLOOR[hash3(x, 7, z, 0x5E1) % SEW_FLOOR.length], 2)
+        level.setBlock(new BP(x, y + 1, z), SEW_FLOOR[hash3(x, 8, z, 0x5E6) % SEW_FLOOR.length], 2)
+        level.setBlock(new BP(x, SEWAGE_TOP, z), SEW_CEIL, 2)
+        for (py = y + 2; py < SEWAGE_TOP; py++) level.setBlock(new BP(x, py, z), AIR, 2)
+        level.setBlock(new BP(x, y + 2, z), SEW_WATER, 2)          // agua rasa
+        if (hash3(x, 11, z, 0x5E7) % 53 === 0) {
+          level.setBlock(new BP(x, SEWAGE_TOP - 1, z), SEW_LIGHT, 2)
+        }
       }
     }
-    // poco de acesso no centro do tile
+    // marca do layout v3: a sonda le ESTE bloco, entao esgoto antigo (grade de
+    // 12) e' reconhecido como nao construido e reconstruido no rebuild
+    level.setBlock(new BP(bx, SEWAGE_TOP, bz), SEW_MARK, 2)
+    // poco de acesso: a celula aberta mais proxima do centro do tile
     var tx = Math.floor(cx / TILE_CHUNKS)
     var tz = Math.floor(cz / TILE_CHUNKS)
-    var wx = tx * TILE + 192
-    var wz = tz * TILE + 192
-    if (wx >= bx && wx <= bx + 15 && wz >= bz && wz <= bz + 15) {
-      for (var wy = y + 2; wy <= PLATE; wy++) {
-        level.setBlock(new BP(wx, wy, wz), SEW_WATER, 2)
+    var wx0 = tx * TILE + 192
+    var wz0 = tz * TILE + 192
+    var best = null, bd = 1e9, ax, az, qx, qz, dd
+    for (ax = -12; ax <= 12; ax += 6) {
+      for (az = -12; az <= 12; az += 6) {
+        qx = wx0 + ax
+        qz = wz0 + az
+        if (sewWallAt(qx, qz)) continue
+        dd = ax * ax + az * az
+        if (dd < bd) { bd = dd; best = [qx, qz] }
       }
     }
+    if (best && best[0] >= bx && best[0] <= bx + 15 && best[1] >= bz && best[1] <= bz + 15) {
+      for (var wy = y + 2; wy <= PLATE; wy++) {
+        level.setBlock(new BP(best[0], wy, best[1]), SEW_WATER, 2)
+      }
+    }
+    markPasted(cx, cz, -1)
     return n
   }
 
@@ -1646,7 +1749,7 @@
     if (y < 0) {
       // esgoto: piso (-22/-21), teto (-1) e pilares a cada SEWAGE_STEP
       if (y <= SEWAGE_Y0 + 1 || y === SEWAGE_TOP) return true
-      return mod(x, SEWAGE_STEP) === 0 && mod(z, SEWAGE_STEP) === 0
+      return sewWallAt(x, z)
     }
     if (y >= CEIL_Y) return true                        // barreira invisivel
     if ((y % FPITCH) < PLATE) return true               // laje (piso/teto)
@@ -1926,14 +2029,27 @@
   }
 
   // ------------------------------------------------------------- persist ----
-  function saveMods(server) {
-    if (!DMZ.dirty) return
+  function saveMods(server, forcar) {
+    if (!DMZ.dirty && !DMZ.dirtyPasted) return
     try {
-      server.persistentData.putString('dreammaze.mods.v2', JSON.stringify(DMZ.mods))
-      try {
-        DMZ.lootGasto = podaMapa(DMZ.lootGasto || {}, 20000)
-        server.persistentData.putString('dreammaze.loot.v1', JSON.stringify(DMZ.lootGasto))
-      } catch (el) { }
+      if (DMZ.dirty) {
+        server.persistentData.putString('dreammaze.mods.v2', JSON.stringify(DMZ.mods))
+        try {
+          DMZ.lootGasto = podaMapa(DMZ.lootGasto || {}, 20000)
+          server.persistentData.putString('dreammaze.loot.v1', JSON.stringify(DMZ.lootGasto))
+        } catch (el) { }
+      }
+      // marca de colagem: 50 mil chaves ~ 1 MB. Gravar a cada chunk era o tipo
+      // de escrita que derrubou o servidor; 60 s ou desligamento basta.
+      var agoraP = Date.now()
+      if (DMZ.dirtyPasted && (forcar || !DMZ.pastSave || agoraP - DMZ.pastSave > 60000)) {
+        try {
+          DMZ.pasted = podaMapa(DMZ.pasted || {}, 50000)
+          server.persistentData.putString('dreammaze.pasted.v1', JSON.stringify(DMZ.pasted))
+          DMZ.pastSave = agoraP
+          DMZ.dirtyPasted = false
+        } catch (ep2) { }
+      }
       DMZ.dirty = false
     } catch (e) { console.error('[DreamMaze] save mods: ' + e) }
   }
@@ -1941,7 +2057,7 @@
   function loadMods(server) {
     // o topo do script zera DMZ.inited a cada /kubejs reload; se havia
     // alteracao de parede nao salva, grava antes de reler do persistentData
-    try { if (DMZ.dirty) saveMods(server) } catch (esm) { }
+    try { if (DMZ.dirty || DMZ.dirtyPasted) saveMods(server, true) } catch (esm) { }
     DMZ.built = {}
     DMZ.plates = {}
     DMZ.retry = {}
@@ -1956,6 +2072,19 @@
         if (!DMZ.lootGasto) DMZ.lootGasto = {}
         var lk
         for (lk in lido) DMZ.lootGasto[lk] = lido[lk]
+      }
+      var rawPst = server.persistentData.getString('dreammaze.pasted.v1')
+      if (rawPst) {
+        var lidoP = JSON.parse(rawPst)
+        if (!DMZ.pasted) DMZ.pasted = {}
+        var pk
+        for (pk in lidoP) {
+          // esgoto de layout antigo (grade de 12) nao pode continuar marcado:
+          // sem isso a marca antiga vence a sonda v3 e o esgoto nunca e' refeito
+          if (pk.indexOf('-1:') === 0) continue
+          DMZ.pasted[pk] = lidoP[pk]
+        }
+        DMZ.pastedN = Object.keys(DMZ.pasted).length
       }
     } catch (ell) { }
     DMZ.eff = {}
@@ -2250,7 +2379,12 @@
       var key = e[0] + ',' + e[1] + ',' + e[2]
       try {
         if (e[4] || !alreadyBuilt(lvl, e[0], e[1], e[2])) {
-          buildFloor(lvl, e[0], e[1], e[2])
+          DMZ.forceNow = !!e[4]
+          try {
+            buildFloor(lvl, e[0], e[1], e[2])
+          } finally {
+            DMZ.forceNow = false
+          }
           DMZ.stats.built++
           try {
             if (placaCrua(lvl, e[0], e[1], e[2])) {
@@ -2263,6 +2397,9 @@
           resendNear(lvl, e[0], e[1])
         } else {
           DMZ.stats.skip++
+          // a sonda disse "pronto": migra para a marca persistida, para nao
+          // depender dela de novo (era a sonda que falhava e repintava)
+          if (e[2] !== -1) markPasted(e[0], e[1], e[2])
         }
         markBuilt(key)
         DMZ.stats.msLast = (DMZ.stats.msLast | 0) + (Date.now() - tItem)
@@ -2556,6 +2693,18 @@
       }
       var ai
       for (ai = 0; ai < apagar.length; ai++) delete DMZ.lootGasto[apagar[ai]]
+      // a marca de colagem tambem cai: senao o chunk nunca seria repintado
+      var pstK
+      for (pstK in DMZ.pasted) {
+        var pstP = pstK.split(':')[1].split(',')
+        var pstF = parseInt(pstK.split(':')[0], 10)
+        if (Math.abs(parseInt(pstP[0], 10) - ccx) > r) continue
+        if (Math.abs(parseInt(pstP[1], 10) - ccz) > r) continue
+        if (pstF !== -1 && (pstF < pf - 1 || pstF > pf + 1)) continue
+        delete DMZ.pasted[pstK]
+      }
+      DMZ.pastedN = Object.keys(DMZ.pasted).length
+      DMZ.retry = {}
       DMZ.dirty = true
     }
     for (var ff = pf; ff >= pf - 1; ff--) {
@@ -2610,6 +2759,19 @@
   }
   DMZ.api = {
     buildFloor: buildFloor,
+    // reset de estado para os testes: sem isto a marca de colagem vaza de um
+    // bloco de teste para o outro (o teste lia "pronto" antes de construir)
+    sewWallAt: sewWallAt,
+    resetPasted: function () {
+      DMZ.pasted = {}
+      DMZ.pastedN = 0
+      DMZ.dirtyPasted = false
+      DMZ.built = {}
+      DMZ.builtCount = 0
+      DMZ.retry = {}
+    },
+    foiPasted: foiPasted,
+    markPasted: markPasted,
     buildChunk: buildChunk,
     alreadyBuilt: alreadyBuilt,
     effBits: effBits,

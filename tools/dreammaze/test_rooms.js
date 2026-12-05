@@ -320,6 +320,10 @@ console.log('\n9) baus da biblioteca viram bau de loot (papel "Carlito Pascoal" 
   // colagem real: os 3 baus tem de sair com a loot table
   const r = achaSala(1, 'biblioteca');
   const lv = novoLevel();
+  // a marca de colagem e' persistida por chunk e sobrevive entre secoes do
+  // teste (o DMZ e' global). Sem o reset, o interior da sala e' pulado e o
+  // bau nao aparece -- foi o que quebrou esta secao.
+  A.resetPasted();
   build(lv, r, 1);
   const def = roomsJson.find((d) => d.id === r.id);
   const arr = [];

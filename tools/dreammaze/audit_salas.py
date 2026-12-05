@@ -53,7 +53,7 @@ def valida(idx, spec, cache_bs):
     if ns == 'create':
         # o json de blockstate lista so parte das propriedades (o estado real,
         # como o Create serializa nos esquematicos, tem waterlogged etc).
-        # A validacao de estado do Create e' feita em build_create.valida().
+        # A validacao de estado do Create e' feita em build_create3.valida().
         return True, 'ok (validado no build)'
     d = cache_bs[chave]
     variantes = list(d.get('variants', {}).keys())

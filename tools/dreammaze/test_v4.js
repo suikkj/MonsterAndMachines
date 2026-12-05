@@ -226,12 +226,14 @@ console.log('4) baus de loot espalhados por andar');
 
 console.log('6) esgoto abaixo do Y:0');
 {
+  A.resetPasted();
   const lv = novoLevel();
   const n = A.buildSewage(lv, 0, 0);
   ok(n === 256, 'chunk inteiro montado', n + ' colunas');
   // a laje que o gerador flat ja poe em -22/-21 NAO pode contar como "esgoto
   // pronto": era isso que impedia o esgoto de ser gerado no servidor.
   {
+    A.resetPasted();
     const lvF = novoLevel();
     for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
       lvF.blocks.set(x + ',-22,' + z, 'minecraft:stone_bricks');
@@ -247,18 +249,73 @@ console.log('6) esgoto abaixo do Y:0');
   ok(!!piso && piso !== 'minecraft:air', 'piso em y=-22', piso);
   ok(!!piso2 && piso2 !== 'minecraft:air', 'segunda camada em y=-21', piso2);
   ok(!!teto && teto !== 'minecraft:air', 'teto em y=-1 (abaixo da laje do andar 1)', teto);
-  let agua = 0, pilares = 0;
-  for (const [, v] of lv.blocks) {
-    if (v === 'minecraft:water') agua++;
-    if (v === 'minecraft:deepslate_tiles') pilares++;
+
+  // ---- layout v3: parede por sewWallAt, salao aberto e agua rasa ----
+  let paredeOk = 0, paredeTotal = 0, aguaRasa = 0, abertoTotal = 0;
+  for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
+    const px = x, pz = z;
+    if (A.sewWallAt(px, pz)) {
+      paredeTotal++;
+      if (lv.blocks.get(px + ',-22,' + pz) && lv.blocks.get(px + ',-1,' + pz)) paredeOk++;
+    } else {
+      abertoTotal++;
+      if (lv.blocks.get(px + ',-20,' + pz) === 'minecraft:water') aguaRasa++;
+    }
   }
-  ok(agua > 40, 'canais de agua', agua + ' blocos');
-  ok(pilares > 0, 'pilares de tijolo', pilares);
-  const lv2 = novoLevel();
-  A.buildSewage(lv2, 12, 12);          // chunk que contem o centro do tile (192,192)
-  ok(lv2.blocks.get('192,0,192') === 'minecraft:water', 'poco atravessa a laje do andar 1', lv2.blocks.get('192,0,192'));
-  ok(lv2.blocks.get('192,-1,192') === 'minecraft:water', 'e o teto do esgoto', lv2.blocks.get('192,-1,192'));
-  ok(lv2.blocks.get('192,-22,192') !== 'minecraft:water', 'fundo do poco e solido', lv2.blocks.get('192,-22,192'));
+  ok(paredeTotal > 0 && paredeOk === paredeTotal, 'parede solida de -22 a -1 em toda a borda', paredeOk + '/' + paredeTotal);
+  ok(abertoTotal > 0 && aguaRasa === abertoTotal, 'agua rasa em y=-20 em todo salao aberto', aguaRasa + '/' + abertoTotal);
+
+  // ---- poco: celula aberta mais proxima do centro do tile ----
+  const achaPoco = () => {
+    const wx0 = 192, wz0 = 192;
+    let best = null, bd = 1e9;
+    for (let ax = -12; ax <= 12; ax += 6) for (let az = -12; az <= 12; az += 6) {
+      const qx = wx0 + ax, qz = wz0 + az;
+      if (A.sewWallAt(qx, qz)) continue;
+      const dd = ax * ax + az * az;
+      if (dd < bd) { bd = dd; best = [qx, qz]; }
+    }
+    return best;
+  };
+  const poco = achaPoco();
+  ok(!!poco, 'existe celula aberta para o poco', poco ? poco.join(',') : '-');
+  if (poco) {
+    const bcx = Math.floor(poco[0] / 16), bcz = Math.floor(poco[1] / 16);
+    const lv2 = novoLevel();
+    A.buildSewage(lv2, bcx, bcz);
+    ok(lv2.blocks.get(poco[0] + ',0,' + poco[1]) === 'minecraft:water', 'poco atravessa a laje do andar 1', lv2.blocks.get(poco[0] + ',0,' + poco[1]));
+    ok(lv2.blocks.get(poco[0] + ',-1,' + poco[1]) === 'minecraft:water', 'e o teto do esgoto', lv2.blocks.get(poco[0] + ',-1,' + poco[1]));
+    ok(lv2.blocks.get(poco[0] + ',-22,' + poco[1]) !== 'minecraft:water', 'fundo do poco e solido', lv2.blocks.get(poco[0] + ',-22,' + poco[1]));
+    ok(A.alreadyBuilt(lv2, bcx, bcz, -1) === true, 'marcador v3 reconhecido pela sonda', 'ok');
+  }
+
+  // ---- conectividade: a maioria das celulas abertas num componente so ----
+  {
+    const N = 20, cel = (i, j) => [i * 24 + 11, j * 24 + 11];
+    const abertas = [];
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const p = cel(i, j);
+      if (!A.sewWallAt(p[0], p[1])) abertas.push(i + ',' + j);
+    }
+    const set = new Set(abertas);
+    const vis = new Set();
+    if (abertas.length) {
+      const q = [abertas[0]];
+      vis.add(abertas[0]);
+      while (q.length) {
+        const [a, b] = q.pop().split(',').map(Number);
+        for (const [na, nb, mx, mz] of [[a + 1, b, a * 24 + 24, b * 24 + 11], [a - 1, b, a * 24, b * 24 + 11],
+                                         [a, b + 1, a * 24 + 11, b * 24 + 24], [a, b - 1, a * 24 + 11, b * 24]]) {
+          const k = na + ',' + nb;
+          if (!set.has(k) || vis.has(k)) continue;
+          if (A.sewWallAt(mx, mz)) continue;      // parede no meio: nao conecta
+          vis.add(k); q.push(k);
+        }
+      }
+    }
+    const frac = abertas.length ? vis.size / abertas.length : 0;
+    ok(frac >= 0.8, '80%+ dos saloes num componente conexo', Math.round(frac * 100) + '% (' + vis.size + '/' + abertas.length + ')');
+  }
 }
 
 console.log('\n' + (fails === 0 ? 'RESULTADO: TODAS AS VERIFICACOES PASSARAM' : 'RESULTADO: ' + fails + ' FALHA(S)') + '  (' + checks + ' checagens)');

@@ -253,7 +253,7 @@ def valida_sala(r, cat):
             ns, nome = base.split(':', 1)
             if ns == 'minecraft':
                 continue
-            # create e' validado pelo build_create (propriedades reais dos
+            # create e' validado pelo build_create3 (propriedades reais dos
             # esquematicos do proprio mod), nao pelo catalogo de mobilia
             if ns == 'create':
                 continue
