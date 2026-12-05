@@ -139,6 +139,10 @@ server.getLevel = () => lvl2;
 // troca o level devolvido por dreamLevel
 const listaLevels2 = { iterator: () => { let i = 0; return { hasNext: () => i < 1, next: () => (i++, lvl2) }; } };
 server.getAllLevels = () => listaLevels2;
+// o script cacheia o Level por servidor; aqui o teste troca de mundo no mesmo
+// objeto de servidor, entao zera o cache (no servidor real ele e' estavel)
+DMZ.lvl = null;
+DMZ.lvlSrv = null;
 // handler usa event.getLevel() — passa o lvl2
 const h = handlers['net.neoforged.neoforge.event.level.ChunkEvent$Load'];
 h({ getLevel: () => lvl2, getChunk: () => ({ getPos: () => ({ x: 2, z: 2 }) }) });
@@ -149,6 +153,7 @@ const temAgua = [...lvl2.blocos.values()].some((v) => v === 'minecraft:water');
 ok(temPiso, 'piso do esgoto em y=-22', temPiso ? 'ok' : 'NAO');
 ok(temTeto, 'teto do esgoto em y=-1', temTeto ? 'ok' : 'NAO');
 ok(temAgua, 'canais de agua no esgoto', temAgua ? 'ok' : 'NAO');
+const esgotoMarcado = DMZ.built['2,2,-1'];
 
 console.log('\n3) construcao imediata do chunk do jogador');
 {
@@ -157,6 +162,12 @@ console.log('\n3) construcao imediata do chunk do jogador');
   server.getPlayerList = () => ({ getPlayers: () => ({ size: () => 1, get: () => p3 }) });
   server.getAllLevels = () => ({ iterator: () => { let i = 0; return { hasNext: () => i < 1, next: () => (i++, lv3) }; } });
   server.getLevel = () => lv3;
+  // o script cacheia o Level por servidor; o teste troca de mundo no mesmo
+  // objeto de servidor, entao zera o cache e o que foi marcado no mundo anterior
+  DMZ.lvl = null;
+  DMZ.lvlSrv = null;
+  DMZ.built = {};
+  DMZ.plates = {};
   const urgenAntes = DMZ.stats.urgent | 0;
   passo(10);
   const y0 = 2 * 22 + 2;                     // primeiro bloco acima da laje do andar 3
@@ -172,7 +183,7 @@ console.log('\n3) construcao imediata do chunk do jogador');
 
 console.log('\n4) fila');
 ok(DMZ.queueN === 0, 'fila drenada', DMZ.queueN + ' pendentes');
-ok(!DMZ.built['2,2,-1'] === false, 'esgoto marcado como construido', String(DMZ.built['2,2,-1']));
+ok(!!esgotoMarcado, 'esgoto marcado como construido', String(esgotoMarcado));
 
 console.log('\nRESULTADO: ' + (fails === 0 ? 'TODAS AS VERIFICACOES PASSARAM' : fails + ' FALHA(S)') + '  (' + checks + ' checagens)');
 process.exit(fails ? 1 : 0);

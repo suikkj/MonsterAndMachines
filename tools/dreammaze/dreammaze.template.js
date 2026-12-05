@@ -82,15 +82,48 @@
   var BUILD_MAX_PER_TICK = 2  // teto de chunk-andares por tick (~1k blocos cada)
 
   // orcamento adaptativo: se o servidor ja esta atrasado, constroi quase nada
+  // ms entre ticks, medido por nos mesmos (delta de parede). Nao depende de API
+  // do MinecraftServer, que muda de versao para versao.
+  // [valor, fonte]: 'api' = ms de trabalho por tick (MSPT);
+  // 'parede' = ms entre ticks (>= 50 quando saudavel)
+  function tickInfo() {
+    var s = DMZ.srv
+    if (s) {
+      var v = 0
+      try { if (s.getCurrentSmoothedTickTime) { v = s.getCurrentSmoothedTickTime(); if (v > 0) return [v, 'api'] } } catch (e1) { }
+      try { if (s.getAverageTickTimeNanos) { v = s.getAverageTickTimeNanos() / 1000000; if (v > 0) return [v, 'api'] } } catch (e2) { }
+      try { if (s.getAverageTickTime) { v = s.getAverageTickTime(); if (v > 0) return [v, 'api'] } } catch (e3) { }
+    }
+    var t = DMZ.tickEma | 0
+    return [t > 0 ? t : 50, 'parede']
+  }
+
+  function tickMedio() {
+    var ti = tickInfo()
+    var v = ti[0]
+    if (!(v > 0) || v > 5000) v = 50
+    return v
+  }
+
   function budgetAgora(server) {
-    var ms = BUILD_BUDGET_MS, max = BUILD_MAX_PER_TICK
-    try {
-      var t = 0
-      try { t = server.getAverageTickTime() } catch (e1) { t = 0 }
+    var ti = tickInfo()
+    var t = ti[0], fonte = ti[1]
+    DMZ.tickFonte = fonte
+    var ms, max
+    if (fonte === 'api') {
+      // MSPT: 15-40 e' normal; acima de 45 o servidor esta perdendo tick
       if (t > 45) { ms = 2; max = 1 }
-      else if (t > 35) { ms = 4; max = 1 }
-      else if (t > 28) { ms = 7; max = 2 }
-    } catch (e) { }
+      else if (t > 38) { ms = 4; max = 1 }
+      else if (t > 30) { ms = 7; max = 2 }
+      else { ms = 12; max = 3 }
+    } else {
+      // ms entre ticks: 50 = 20 tps
+      if (t > 120) { ms = 2; max = 1 }
+      else if (t > 70) { ms = 4; max = 1 }
+      else if (t > 55) { ms = 6; max = 1 }
+      else if (t > 48) { ms = 8; max = 2 }
+      else { ms = 12; max = 3 }
+    }
     return [ms, max]
   }
 
@@ -246,7 +279,17 @@
   DMZ.stairN = DMZ.stairN | 0
   DMZ.session = DMZ.session || {}
   DMZ.built = DMZ.built || {}
-  DMZ.plates = DMZ.plates || {}
+  // /kubejs reload NAO reinicia o script: global.dreammaze sobrevive. Zera o que
+  // pode ter ficado velho entre recargas (cache de sala sem 'ceiling', Level
+  // morto, lajes marcadas sem estar pintadas).
+  DMZ.plates = {}
+  DMZ.retry = {}
+  DMZ.roomCache = {}
+  DMZ.roomN = 0
+  DMZ.lvl = null
+  DMZ.lvlSrv = null
+  DMZ.resendPend = {}
+  DMZ.plateN = 0
   DMZ.builtCount = DMZ.builtCount | 0
   DMZ.ver = DMZ.ver || {}
   DMZ.stats = DMZ.stats || { ev: 0, enq: 0, built: 0, miss: 0, skip: 0, err: 0 }
@@ -679,7 +722,7 @@
       var bz = Math.ceil((rz * ROOM_REGION) / CELLP) * CELLP
       var k1 = (h >>> 9) % 9
       var k2 = (h >>> 17) % 9
-      out = { id: def.id, ox: bx + k1 * CELLP, oz: bz + k2 * CELLP, w: def.w, h: def.h, l: def.l }
+      out = { id: def.id, ox: bx + k1 * CELLP, oz: bz + k2 * CELLP, w: def.w, h: def.h, l: def.l, ceiling: def.ceiling || 11 }
     }
     if (DMZ.roomN > 400) { DMZ.roomCache = {}; DMZ.roomN = 0 }
     DMZ.roomCache[key] = out
@@ -1035,13 +1078,14 @@
   function mesmoBloco(cur, st) {
     if (!cur || !st) return false
     try { if (cur.is && st.getBlock && cur.is(st.getBlock())) return true } catch (e) { }
-    try { return String(cur.getBlock().id) === String(st.getBlock().id) } catch (e2) { return false }
+    var a = nomeDoBloco(idDe(cur))
+    var b = nomeDoBloco(idDe(st))
+    if (!a || !b) return false
+    return a === b
   }
 
   function ehContainer(st) {
-    var s = ''
-    try { s = String(st.getBlock().id) } catch (e) { s = '' }
-    if (!s) { try { s = String(st) } catch (e2) { s = '' } }
+    var s = idDe(st)
     return s.indexOf('chest') >= 0 || s.indexOf('barrel') >= 0 || s.indexOf('shulker') >= 0
   }
 
@@ -1069,6 +1113,15 @@
     var bz = cz * 16
     var tx = Math.floor(cx / TILE_CHUNKS)
     var tz = Math.floor(cz / TILE_CHUNKS)
+    // piso cru (moss do flat) = nao construido, mesmo com parede em pe.
+    // Mas se ja tentamos 3x e continua cru, desiste (nao entra em loop).
+    try {
+      if (placaCrua(level, cx, cz, f)) {
+        if ((DMZ.retry[cx + ',' + cz + ',' + f] | 0) >= 3) return true
+        return false
+      }
+    } catch (ePl) { }
+
     // chunk coberto por uma sala: nao tem parede de labirinto, quem manda e' a
     // propria sala (sonda o teto dela)
     try {
@@ -1106,13 +1159,61 @@
 
   // laje do andar f: 2 camadas, tudo da mistura de pedra. O furo da escada do
   // andar de baixo (f-1) e preservado, senao taparia a passagem.
+  function idDe(st) {
+    if (!st) return ''
+    var a = ''
+    try { a = String(st.getBlock().id) } catch (e) { a = '' }
+    // no Rhino, .id pode vir undefined SEM lancar: 'undefined' nao serve
+    if (a === '' || a === 'undefined' || a === 'null') {
+      try { a = String(st) } catch (e2) { a = '' }
+    }
+    return a
+  }
+
+  function nomeDoBloco(txt) {
+    var i = txt.indexOf('minecraft:')
+    if (i < 0) return ''
+    var t = txt.substring(i)
+    var j = t.indexOf('[')
+    if (j >= 0) t = t.substring(0, j)
+    j = t.indexOf('}')
+    if (j >= 0) t = t.substring(0, j)
+    j = t.indexOf(' ')
+    if (j >= 0) t = t.substring(0, j)
+    return t
+  }
+
+  // A laje ainda esta crua? O gerador flat poe moss_block na camada de cima de
+  // cada andar; o construtor nunca poe moss ali. Se achou moss, a laje nao foi
+  // pintada -- e isso que aparecia como "corredor de grama".
+  function placaCrua(level, cx, cz, f) {
+    if (f < 0 || f >= FLOORS) return false
+    var y = f * FPITCH + PLATE - 1
+    var bx = cx * 16
+    var bz = cz * 16
+    var tx = Math.floor(cx / TILE_CHUNKS)
+    var tz = Math.floor(cz / TILE_CHUNKS)
+    var pts = [[8, 8], [4, 12], [12, 4], [12, 12]]
+    var i
+    for (i = 0; i < 4; i++) {
+      var x = bx + pts[i][0]
+      var z = bz + pts[i][1]
+      if (f > 0 && stairHoleAt(x, z, f - 1, tx, tz)) continue
+      var id = ''
+      try { id = idDe(level.getBlockState(new BP(x, y, z))) } catch (e) { id = '' }
+      if (id.indexOf('moss_block') >= 0) return true
+    }
+    return false
+  }
+
   function buildPlate(level, cx, cz, f) {
     if (f < 0 || f >= FLOORS) return 0
     // cada laje era construida DUAS vezes (como chao do andar f e como teto do
     // f-1). Ela e' 1/3 de todo o custo de um chunk-andar, entao marca.
+    // A marca so vale se a laje realmente esta pintada (senao ficava moss pra
+    // sempre, mesmo com /dreammaze rebuild).
     var pk = cx + ',' + cz + ',' + f
-    if (DMZ.plates[pk]) return 0
-    DMZ.plates[pk] = 1
+    if (DMZ.plates[pk] && !placaCrua(level, cx, cz, f)) return 0
     var bx = cx * 16
     var bz = cz * 16
     var tx = Math.floor(cx / TILE_CHUNKS)
@@ -1131,11 +1232,14 @@
           // Antes as duas camadas usavam o material de f, entao o teto do
           // andar 1 aparecia de bookshelf (material do andar 2).
           var mat = (y === y0) ? (f - 1) : f
-          level.setBlock(new BP(x, y, z), brickFor(x, y, z, mat), 2)
+          level.setBlock(new BP(x, y, z), brickFor(x, y, z, mat), 18)
         }
         n++
       }
     }
+    DMZ.plates[pk] = 1
+    DMZ.plateN = (DMZ.plateN | 0) + 1
+    if (DMZ.plateN > 60000) { DMZ.plates = {}; DMZ.plateN = 0 }
     return n
   }
 
@@ -1165,7 +1269,7 @@
         if (!wallAt(x, z, bits, f, tx, tz)) continue
         if (rooms.length && inRoom(rooms, x, z)) continue   // a sala tem parede propria
         for (var y = y0; y < y1; y++) {
-          level.setBlock(new BP(x, y, z), brickFor(x, y, z, f), 2)
+          level.setBlock(new BP(x, y, z), brickFor(x, y, z, f), 18)
         }
         n++
       }
@@ -1754,6 +1858,11 @@
   function loadMods(server) {
     DMZ.built = {}
     DMZ.plates = {}
+    DMZ.retry = {}
+    DMZ.lvl = null
+    DMZ.lvlSrv = null
+    DMZ.roomCache = {}
+    DMZ.roomN = 0
     DMZ.eff = {}
     DMZ.effCount = 0
     DMZ.gen = {}
@@ -1772,11 +1881,24 @@
 
   // ----------------------------------------------------------------- fila ---
   function dreamLevel(server) {
+    // o cache so vale para o MESMO servidor: depois de um reload/restart (ou num
+    // teste com outro level) um ServerLevel velho passaria no teste de string e
+    // a construcao iria para o mundo morto ("construido mas invisivel").
+    var c = DMZ.lvl
+    if (c && DMZ.lvlSrv === server) {
+      try { if (String(c.dimension).indexOf('dreammaze') >= 0) return c } catch (e0) { DMZ.lvl = null }
+    }
     var it = server.getAllLevels().iterator()
     while (it.hasNext()) {
       var l = it.next()
-      if (String(l.dimension).indexOf('dreammaze') >= 0) return l
+      if (String(l.dimension).indexOf('dreammaze') >= 0) {
+        DMZ.lvl = l
+        DMZ.lvlSrv = server
+        return l
+      }
     }
+    DMZ.lvl = null
+    DMZ.lvlSrv = null
     return null
   }
 
@@ -1810,8 +1932,8 @@
       var pf = Math.floor((pl.y - PLATE) / FPITCH)
       if (pf < -1) pf = -1
       if (pf >= FLOORS) pf = FLOORS - 1
-      if (Math.abs(cp.x - (Math.floor(pl.x) >> 4)) > 14) continue
-      if (Math.abs(cp.z - (Math.floor(pl.z) >> 4)) > 14) continue
+      if (Math.abs(cp.x - (Math.floor(pl.x) >> 4)) > SCAN_R + 4) continue
+      if (Math.abs(cp.z - (Math.floor(pl.z) >> 4)) > SCAN_R + 4) continue
       enqueue(cp.x, cp.z, pf)
       enqueue(cp.x, cp.z, pf - 1)
     }
@@ -1823,25 +1945,43 @@
   function buildUnderPlayers(server) {
     var lvl = dreamLevel(server)
     if (!lvl) return 0
-    var players = server.getPlayerList().getPlayers()
+    var js = jogadoresNoLabirinto(server)
     var feito = 0
-    for (var p = 0; p < players.size() && feito < 1; p++) {
-      var pl = players.get(p)
-      if (String(pl.level.dimension).indexOf('dreammaze') < 0) continue
-      var pf = Math.floor((pl.y - PLATE) / FPITCH)
-      if (pf < -1) pf = -1
-      if (pf >= FLOORS) pf = FLOORS - 1
-      var ccx = Math.floor(pl.x) >> 4
-      var ccz = Math.floor(pl.z) >> 4
-      try {
-        if (alreadyBuilt(lvl, ccx, ccz, pf)) continue
-        lvl.getChunk(ccx, ccz)
-        buildFloor(lvl, ccx, ccz, pf)
-        markBuilt(ccx + ',' + ccz + ',' + pf)
-        resendNear(lvl, ccx, ccz)
-        DMZ.stats.urgent = (DMZ.stats.urgent | 0) + 1
-        feito++
-      } catch (e) { DMZ.stats.err++ }
+    var i, rr, dx, dz
+    var maxRing = 2
+    var ti = tickInfo()
+    if ((ti[1] === 'api' && ti[0] > 45) || (ti[1] === 'parede' && ti[0] > 70)) maxRing = 1
+    for (i = 0; i < js.length && feito < maxRing; i++) {
+      var j = js[i]
+      // pf = -1 (jogador no esgoto) tambem tem que construir: buildFloor(-1)
+      // ja trata o esgoto, entao nao pula
+      for (rr = 0; rr <= 1 && feito < maxRing; rr++) {
+        for (dx = -rr; dx <= rr && feito < maxRing; dx++) {
+          for (dz = -rr; dz <= rr && feito < maxRing; dz++) {
+            if (Math.max(dx < 0 ? -dx : dx, dz < 0 ? -dz : dz) !== rr) continue
+            var ccx = j.cx + dx
+            var ccz = j.cz + dz
+            var key = ccx + ',' + ccz + ',' + j.f
+            try {
+              if (DMZ.built[key] && !placaCrua(lvl, ccx, ccz, j.f)) continue
+              var src = lvl.getChunkSource()
+              if (!src || !src.hasChunk(ccx, ccz)) continue
+              if (!alreadyBuilt(lvl, ccx, ccz, j.f)) {
+                buildFloor(lvl, ccx, ccz, j.f)
+                DMZ.stats.built++
+                DMZ.stats.urgent = (DMZ.stats.urgent | 0) + 1
+                try {
+                  if (placaCrua(lvl, ccx, ccz, j.f)) DMZ.retry[key] = (DMZ.retry[key] | 0) + 1
+                  else delete DMZ.retry[key]
+                } catch (eR3) { }
+                resendNear(lvl, ccx, ccz)
+              }
+              markBuilt(key)
+              feito++
+            } catch (e) { DMZ.stats.err++ }
+          }
+        }
+      }
     }
     return feito
   }
@@ -1882,8 +2022,12 @@
   // o chunk antigo e o jogador bate em bloco que nao existe na tela ("invisivel").
   function resendNear(level, cx, cz) {
     if (!CHUNK_PKT) return 0
-    // nao inundar o cliente: teto de pacotes de chunk por tick
-    if ((DMZ.resendTick | 0) >= 4) return 0
+    // nao inundar o cliente, mas tambem nao perder: guarda para o proximo tick
+    if ((DMZ.resendTick | 0) >= 4) {
+      if (!DMZ.resendPend) DMZ.resendPend = {}
+      DMZ.resendPend[cx + ',' + cz] = [cx, cz]
+      return 0
+    }
     var n = 0
     try {
       var players = level.getServer().getPlayerList().getPlayers()
@@ -1912,26 +2056,95 @@
     return n
   }
 
+  function pfDoJogador(pl) {
+    var pf = Math.floor((pl.y - PLATE) / FPITCH)
+    if (pf < -1) pf = -1
+    if (pf >= FLOORS) pf = FLOORS - 1
+    return pf
+  }
+
+  function jogadoresNoLabirinto(server) {
+    var out = []
+    try {
+      var ps = server.getPlayerList().getPlayers()
+      var i
+      for (i = 0; i < ps.size(); i++) {
+        var pl = ps.get(i)
+        if (String(pl.level.dimension).indexOf('dreammaze') < 0) continue
+        out.push({ cx: Math.floor(pl.x) >> 4, cz: Math.floor(pl.z) >> 4, f: pfDoJogador(pl), pl: pl })
+      }
+    } catch (e) { }
+    return out
+  }
+
+  // [distancia horizontal (chunks), diferenca de andar] do jogador mais proximo
+  function pertoDe(e, js) {
+    if (!js.length) return [0, 0]
+    var melhorD = 1e9, melhorF = 99, i
+    for (i = 0; i < js.length; i++) {
+      var dx = e[0] - js[i].cx
+      var dz = e[1] - js[i].cz
+      if (dx < 0) dx = -dx
+      if (dz < 0) dz = -dz
+      var d = dx > dz ? dx : dz
+      var df = e[2] - js[i].f
+      if (df < 0) df = -df
+      // distancia manda; andar diferente so desempata (nunca poda)
+      if (d + df * 3 < melhorD + melhorF * 3) { melhorD = d; melhorF = df }
+    }
+    return [melhorD, melhorF]
+  }
+
   function drainQueue(server) {
-    var lvl = null
+    var lvl = dreamLevel(server)
+    if (!lvl) return
     var t0 = Date.now()
-    var done = 0
     var orc = budgetAgora(server)
     DMZ.budgetMs = orc[0]
-    for (var k in DMZ.queue) {
-      if (done >= orc[1] || (Date.now() - t0) > orc[0]) break
-      if (!lvl) lvl = dreamLevel(server)
-      if (!lvl) return
-      var e = DMZ.queue[k]
+    var js = jogadoresNoLabirinto(server)
+    var quer = orc[1]
+    // UMA varredura por tick: guarda as 'quer' mais proximas e separa o que podar
+    var melhor = []
+    var podar = []
+    var vistos = 0, k
+    for (k in DMZ.queue) {
+      if (++vistos > 1500) break
+      var e0 = DMZ.queue[k]
+      var pr = pertoDe(e0, js)
+      var d = pr[0], df = pr[1]
+      // poda so no MESMO andar e so por distancia horizontal (nunca o esgoto
+      // nem o andar de baixo: era isso que apagava a fila do esgoto)
+      if (js.length && !e0[4] && ((df === 0 && d > SCAN_R + 4) || (df >= 2 && d > SCAN_R + 8))) { podar.push(k); continue }
+      var sc = d + df * 3
+      if (melhor.length < quer) {
+        melhor.push([sc, k])
+        melhor.sort(function (a, b) { return a[0] - b[0] })
+      } else if (sc < melhor[melhor.length - 1][0]) {
+        melhor[melhor.length - 1] = [sc, k]
+        melhor.sort(function (a, b) { return a[0] - b[0] })
+      }
+    }
+    var ip
+    for (ip = 0; ip < podar.length && ip < 40; ip++) {
+      delete DMZ.queue[podar[ip]]
+      DMZ.queueN--
+      DMZ.stats.prune = (DMZ.stats.prune | 0) + 1
+    }
+    var done = 0, im
+    for (im = 0; im < melhor.length; im++) {
+      if ((Date.now() - t0) > orc[0]) break
+      var kk = melhor[im][1]
+      var e = DMZ.queue[kk]
+      if (!e) continue
       var src = null
-      try { src = lvl.getChunkSource() } catch (es) { DMZ.stats.err++; continue }
+      try { src = lvl.getChunkSource() } catch (es) { DMZ.stats.err++ }
       if (!src || !src.hasChunk(e[0], e[1])) {
         e[3] = (e[3] | 0) + 1
         DMZ.stats.miss++
-        if (e[3] > 60) { delete DMZ.queue[k]; DMZ.queueN-- }
+        if (e[3] > 60) { delete DMZ.queue[kk]; DMZ.queueN-- }
         continue
       }
-      delete DMZ.queue[k]
+      delete DMZ.queue[kk]
       DMZ.queueN--
       var tItem = Date.now()
       var key = e[0] + ',' + e[1] + ',' + e[2]
@@ -1939,6 +2152,14 @@
         if (e[4] || !alreadyBuilt(lvl, e[0], e[1], e[2])) {
           buildFloor(lvl, e[0], e[1], e[2])
           DMZ.stats.built++
+          try {
+            if (placaCrua(lvl, e[0], e[1], e[2])) {
+              DMZ.retry[key] = (DMZ.retry[key] | 0) + 1
+              if (DMZ.retry[key] === 3) console.warn('[DreamMaze] laje crua insiste em ' + key)
+            } else {
+              delete DMZ.retry[key]
+            }
+          } catch (eR2) { }
           resendNear(lvl, e[0], e[1])
         } else {
           DMZ.stats.skip++
@@ -2064,13 +2285,14 @@
     var st = DMZ.stats
     lines.push('eventos: ' + st.ev + '  enfileirados: ' + st.enq + '  construidos: ' + st.built +
       '  ja ok: ' + st.skip + '  sem chunk: ' + st.miss + '  erros: ' + st.err)
-    lines.push('reenvios de chunk: ' + (DMZ.stats.resend | 0) + '  falhas: ' + (DMZ.stats.resendErr | 0) +
+    lines.push('reenvios de chunk: ' + (DMZ.stats.resend | 0) + '  pendentes: ' + Object.keys(DMZ.resendPend || {}).length +
+      '  podados da fila: ' + (DMZ.stats.prune | 0) + '  falhas: ' + (DMZ.stats.resendErr | 0) +
       '  ticks engasgados: ' + (DMZ.stats.stall | 0))
     lines.push('fila: ' + DMZ.queueN + '  cache gerador: ' + Object.keys(DMZ.gen).length +
       '  marcados: ' + Object.keys(DMZ.built).length)
-    var tms = -1
-    try { tms = ctx.source.getServer().getAverageTickTime() } catch (eT) { }
-    lines.push('tick medio: ' + (tms < 0 ? '?' : (Math.round(tms * 10) / 10) + ' ms (' + Math.round(1000 / Math.max(1, tms)) + ' tps)') +
+    var tms = tickMedio()
+    var tfonte = DMZ.tickFonte || 'parede'
+    lines.push('tick: ' + (Math.round(tms * 10) / 10) + ' ms [' + tfonte + ']' +
       '  orcamento: ' + (DMZ.budgetMs | 0) + ' ms  ms/chunk: ' + (DMZ.stats.msAvg | 0))
     if (player && lvl) {
       var cx = Math.floor(player.x) >> 4
@@ -2308,6 +2530,14 @@
     hash3: hash3,
     pickMix: pickMix,
     paintChunkLayer: paintChunkLayer,
+    placaCrua: placaCrua,
+    idDe: idDe,
+    budgetAgora: budgetAgora,
+    tickInfo: tickInfo,
+    drainQueue: drainQueue,
+    buildUnderPlayers: buildUnderPlayers,
+    enqueue: enqueue,
+    markBuilt: markBuilt,
     remodel: remodel,
     remodelAt: remodelAt,
     stepRemodel: stepRemodel,
@@ -2398,6 +2628,7 @@
   function tickBody(event) {
     {
       var server = event.server
+      DMZ.srv = server
       var tc = server.tickCount
       var wallNow = Date.now()
       var delta = DMZ.lastTickAt ? (wallNow - DMZ.lastTickAt) : 0
@@ -2406,8 +2637,24 @@
       // mundo/IO). Nao empilha construcao em cima; deixa o tick respirar.
       var stalled = delta > 250
       if (stalled) DMZ.stats.stall = (DMZ.stats.stall | 0) + 1
+      // media movel do tempo entre ticks (50 = 20 tps). E' o que manda no orcamento.
+      if (delta > 0 && delta < 5000) {
+        DMZ.tickEma = DMZ.tickEma ? (DMZ.tickEma * 0.9 + delta * 0.1) : delta
+      }
       if (!DMZ.inited) { DMZ.inited = true; loadMods(server) }
       DMZ.resendTick = 0
+      // reenvios que nao couberam no tick anterior
+      if (DMZ.resendPend) {
+        var rpN = 0, rpk
+        for (rpk in DMZ.resendPend) {
+          if (rpN >= 2) break
+          var rpv = DMZ.resendPend[rpk]
+          delete DMZ.resendPend[rpk]
+          var rpl = dreamLevel(server)
+          if (rpl) { try { resendNear(rpl, rpv[0], rpv[1]) } catch (eRp) { } }
+          rpN++
+        }
+      }
       if (tc % 100 === 0) saveMods(server)
       // 1) o chunk em que o jogador esta sai na hora (sem chao plano embaixo)
       if (!stalled && tc % 5 === 0) { try { buildUnderPlayers(server) } catch (eu) { DMZ.stats.err++ } }
@@ -2416,13 +2663,13 @@
       if (DMZ.queueN > 0 && !stalled) drainQueue(server)
       // 3) medidor: de vez em quando diz no log quanto a fila esta custando
       if (tc % 200 === 0 && DMZ.queueN > 40) {
+        var quantosJan = (DMZ.stats.builtJanela | 0)
+        DMZ.stats.msAvg = quantosJan > 0 ? (DMZ.stats.msLast / quantosJan) : 0
         console.info('[DreamMaze] fila=' + DMZ.queueN + ' construidos=' + DMZ.stats.built +
           ' urgentes=' + (DMZ.stats.urgent | 0) +
           ' ms_desde_ultimo_aviso=' + (DMZ.stats.msLast | 0) +
           ' stalls=' + (DMZ.stats.stall | 0) +
           ' ms/chunk=' + (DMZ.stats.msAvg | 0) + ' orc=' + (DMZ.budgetMs | 0))
-        var quantos = (DMZ.stats.builtJanela | 0)
-        DMZ.stats.msAvg = quantos > 0 ? (DMZ.stats.msLast / quantos) : 0
         DMZ.stats.msLast = 0
         DMZ.stats.builtJanela = 0
       }
