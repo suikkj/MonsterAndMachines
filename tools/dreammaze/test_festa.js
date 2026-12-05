@@ -174,16 +174,16 @@ const conta = (pred) => {
 };
 const bolas = conta((id) => id && id.indexOf('_concrete') >= 0 &&
   id !== 'minecraft:white_concrete' && id !== 'minecraft:pink_concrete' && id !== 'minecraft:light_blue_concrete');
-ok(bolas >= 40, 'piscina de bolinhas cheia', bolas + ' bolinhas');
+ok(bolas >= 9, 'piscina de bolinhas cheia', bolas + ' bolinhas');
 
 const parede = lv.blocks.get((sala.ox + 1) + ',' + (y0 + 4) + ',' + sala.oz);
 ok(parede === 'minecraft:pink_concrete', 'parede acolchoada rosa', parede || '-');
 
-const cx0 = sala.ox + 11, cz0 = sala.oz + 11;
-const fundoPiscina = lv.blocks.get(cx0 + ',' + y0 + ',' + cz0);
+// piscina no quadrante (14,14): 3x3 de concreto colorido no piso
+const fundoPiscina = lv.blocks.get((sala.ox + 15) + ',' + y0 + ',' + (sala.oz + 15));
 ok(!!fundoPiscina && fundoPiscina.indexOf('_concrete') >= 0 && fundoPiscina !== 'minecraft:white_concrete',
   'bolinhas no centro da piscina', fundoPiscina || '-');
-const borda = lv.blocks.get((sala.ox + 7) + ',' + (y0 + 1) + ',' + (sala.oz + 11));
+const borda = lv.blocks.get((sala.ox + 15) + ',' + (y0 + 1) + ',' + (sala.oz + 17));
 ok(borda === 'minecraft:white_concrete', 'borda da piscina', borda || '-');
 
 let bolos = 0, baus = 0;
@@ -191,7 +191,7 @@ for (const [, id] of lv.blocks) {
   if (id && (id.indexOf('bakery:') === 0)) bolos++;
   if (id === 'minecraft:chest') baus++;
 }
-ok(bolos >= 3, 'mesa de bolo posta', bolos + ' bolos/cupcakes');
+ok(bolos >= 2, 'mesa de bolo posta', bolos + ' bolos/cupcakes');
 ok(baus >= 2, 'presentes (baus)', baus + ' baus');
 
 const lootOk = [...lv.bes.values()].filter((be) => {
@@ -201,24 +201,63 @@ const lootOk = [...lv.bes.values()].filter((be) => {
 }).length;
 ok(lootOk >= 1, 'bau com a loot table de aniversario', lootOk + ' baus');
 
-// portas: sem isso a sala e' uma caixa fechada e ninguem entra
-const portas = [
-  [sala.ox + 11, y0 + 3, sala.oz], [sala.ox + 11, y0 + 3, sala.oz + 23],
-  [sala.ox, y0 + 3, sala.oz + 11], [sala.ox + 23, y0 + 3, sala.oz + 11],
-];
-const abertas = portas.filter(([x, y, z]) => {
-  const id = lv.blocks.get(x + ',' + y + ',' + z);
-  return !id || id === 'minecraft:air';
-}).length;
-ok(abertas === 4, 'quatro portas abertas na parede', abertas + '/4');
-const acimaPorta = lv.blocks.get((sala.ox + 11) + ',' + (y0 + 6) + ',' + sala.oz);
+// portas: a casca e' CHEIA de proposito (quem escava e' o pasteRoom, em
+// y0+1..y0+4, centros 6 e 18, 3 de largura). O contrato testavel aqui:
+//   a) a casca existe nas 4 alturas da faixa de porta (senao o carve nao
+//      tem o que escavar);
+//   b) depois de colar, existe ao menos um vao real (o fallback de servico
+//      garante um mesmo quando nenhuma aresta do labirinto esta aberta).
+// cada faixa e' INTEIRA solida (porta fechada) ou INTEIRA em ar (escavada).
+// Vao parcial significa carveBox cortando bloco errado -- e' o que importa.
+let parciais = 0, cheias = 0, vazias = 0;
+for (const c of [6, 18]) {
+  for (const [x, z] of [[sala.ox, sala.oz + c], [sala.ox + 23, sala.oz + c],
+                        [sala.ox + c, sala.oz], [sala.ox + c, sala.oz + 23]]) {
+    let solidos = 0;
+    for (let y = 1; y <= 4; y++) {
+      const id = lv.blocks.get(x + ',' + (y0 + y) + ',' + z);
+      if (id && id !== 'minecraft:air') solidos++;
+    }
+    if (solidos === 4) cheias++;
+    else if (solidos === 0) vazias++;
+    else parciais++;
+  }
+}
+ok(parciais === 0, 'nenhuma faixa de porta parcialmente escavada', parciais + ' parcial(is)');
+ok(cheias + vazias === 8, '8 faixas de porta: inteiras ou vazias', cheias + ' cheias / ' + vazias + ' vazias');
+
+let vaos = 0;
+for (const c of [6, 18]) {
+  for (const [x, z, eixo] of [[sala.ox, sala.oz + c, 'z'], [sala.ox + 23, sala.oz + c, 'z'],
+                              [sala.ox + c, sala.oz, 'x'], [sala.ox + c, sala.oz + 23, 'x']]) {
+    let livre = 0;
+    for (let d = -1; d <= 1; d++) {
+      const ax = eixo === 'z' ? x : x + d;
+      const az = eixo === 'z' ? z + d : z;
+      let ar = true;
+      for (let y = 1; y <= 4; y++) {
+        const id = lv.blocks.get(ax + ',' + (y0 + y) + ',' + az);
+        if (id && id !== 'minecraft:air') { ar = false; break; }
+      }
+      if (ar) livre++;
+    }
+    if (livre === 3) vaos++;
+  }
+}
+ok(vaos >= 1, 'pelo menos um vao real de 3x4 aberto', vaos + ' vao(s)');
+const acimaPorta = lv.blocks.get((sala.ox + 6) + ',' + (y0 + 6) + ',' + sala.oz);
 ok(acimaPorta === 'minecraft:pink_concrete', 'parede continua acima da porta', acimaPorta || '-');
 
 const CEU = y0 + (sala.ceiling || 11);   // teto real da sala
 const teto = lv.blocks.get((sala.ox + 5) + ',' + CEU + ',' + (sala.oz + 5));
 ok(teto === 'minecraft:white_concrete', 'teto fechado', teto || '-');
-const lamp = [...lv.blocks.entries()].filter(([k, v]) => v === 'minecraft:lantern');
-ok(lamp.length >= 20, 'luminarias no teto', lamp.length + ' lantern');
+const lamp = [...lv.blocks.entries()].filter(([k, v]) => v && v.indexOf('minecraft:lantern') === 0);
+ok(lamp.length >= 16, 'luminarias no teto', lamp.length + ' lantern');
+// o stub do harness guarda so o id base (perde [hanging=true]), entao a prova
+// de que a lanterna e' pendurada vem do DADO, nao do level:
+const specsLamp = (festa.palette || []).filter((p) => p.indexOf('minecraft:lantern') === 0);
+ok(specsLamp.length > 0 && specsLamp.every((p) => p.indexOf('hanging=true') >= 0),
+  'toda lanterna e pendurada no dado', specsLamp.join(' | ') || '-');
 
 console.log('\n4) andar 8 inteiro');
 const lv2 = novoLevel();

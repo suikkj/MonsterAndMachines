@@ -119,31 +119,45 @@ def main():
         def bloco(x, y, z):
             return pal[vals[(y * L + z) * W + x]]
 
-        # portas abertas (4 vaos de 4x4)
-        # aberturas no perimetro (y 1..4). Minimo 8 = um vao de 2x4.
-        vao = 0
-        for y in range(1, 5):
-            for x in range(W):
-                if bloco(x, y, 0) == 'minecraft:air': vao += 1
-                if bloco(x, y, L - 1) == 'minecraft:air': vao += 1
-            for z in range(L):
-                if bloco(0, y, z) == 'minecraft:air': vao += 1
-                if bloco(W - 1, y, z) == 'minecraft:air': vao += 1
-        if vao < 8:
-            err.append('praticamente lacrada: %d aberturas no perimetro' % vao)
-        # parede sem furo fora dos vaos
+        # PORTAS: a casca e' CHEIA de proposito; quem abre o vao e' o pasteRoom
+        # (y0+1..y0+4 -> camadas 1..4 da sala, 3 de largura, centros 6 e 18).
+        # O auditor antigo contava aberturas no perimetro e reprovava as 30.
+        # O que importa agora:
+        #   a) a casca existe em toda a faixa do vao (senao o carve nao tem o
+        #      que escavar e a porta fica um nicho cego);
+        #   b) a antecamara atras do vao esta livre (senao a porta abre em movel).
+        PORTAS = (6, 18)
+        falhas_porta = []
+        for c in PORTAS:
+            for (px, pz, dx, dz) in ((0, c, 1, 0), (W - 1, c, -1, 0),
+                                     (c, 0, 0, 1), (c, L - 1, 0, -1)):
+                # a) casca solida nas 4 alturas do vao
+                for y in range(1, 5):
+                    if bloco(px, y, pz) == 'minecraft:air':
+                        falhas_porta.append('casca vazada em %d,%d y%d' % (px, pz, y))
+                # b) antecamara 3x4 livre (a partir da parede para dentro)
+                for d in range(1, 5):
+                    for s in (-1, 0, 1):
+                        ax = px + dx * d + (s if dz else 0)
+                        az = pz + dz * d + (s if dx else 0)
+                        if not (0 <= ax < W and 0 <= az < L):
+                            continue
+                        for y in (1, 2):
+                            if bloco(ax, y, az) != 'minecraft:air':
+                                falhas_porta.append('antecamara obstruida em %d,%d y%d' % (ax, az, y))
+        if falhas_porta:
+            err.append('%d problema(s) de porta: %s' % (len(falhas_porta), falhas_porta[0]))
+        # casca sem furo fora das janelas de vidro (vidro nao conta como ar)
         furos = 0
         for y in range(1, H - 1):
             for x in range(W):
                 for z in (0, L - 1):
-                    fora = not (10 <= x <= 13 and 1 <= y <= 4)
-                    if fora and bloco(x, y, z) == 'minecraft:air': furos += 1
+                    if bloco(x, y, z) == 'minecraft:air': furos += 1
             for z in range(L):
                 for x in (0, W - 1):
-                    fora = not (10 <= z <= 13 and 1 <= y <= 4)
-                    if fora and bloco(x, y, z) == 'minecraft:air': furos += 1
-        if furos > 8:            # janelinhas do .schem sao ok; buraco grande nao
-            err.append('%d furos na parede' % furos)
+                    if bloco(x, y, z) == 'minecraft:air': furos += 1
+        if furos:
+            err.append('%d furo(s) na casca' % furos)
         # teto fechado (a camada do teto real da sala)
         CEU_T = r.get('ceiling') or (H - 2)
         buracos_teto = 0

@@ -9,9 +9,12 @@ SERVER = r"\\100.94.47.19\minecraft\f4ad73b0-0f2c-4580-8890-eff0e929a282\kubejs"
 IGNORAR = {
     'dump.json', 'dump_4x4.json', 'bits.json', 'lamp_preview.png',
     '_chk_left.png', '_chk_right.png',
+    # caches regeneraveis: sozinhos somavam ~36 MB e travavam o push.
+    # regenerar com: python catalogo.py  /  python audit_salas.py
+    'jar_index.json', 'catalogo_blocos.json',
 }
 IGNORAR_EXT = ('.bak_fine', '.bak_f56', '.bak_paint', '.bak_fire', '.bak_v3', '.bak_rooms',
-               '.bak_chests', '.bak_plan', '.pyc')
+               '.bak_chests', '.bak_plan', '.pyc', '.log')
 
 
 def copiar_arvore(origem, destino, filtro=None):
