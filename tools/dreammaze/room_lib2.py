@@ -244,6 +244,7 @@ def monta(sala, seed=11):
     return {
         'id': sala.id, 'w': W, 'h': ALT, 'l': H, 'floor': sala.floor,
         'ceiling': CEU,
+        'mecanico': 1 if getattr(sala, 'mecanico', False) else 0,
         'peso': sala.peso, 'palette': paleta, 'rle': rle(vals),
         'solid': sum(1 for v in vals if paleta[v] != 'minecraft:air'),
         'loot': sala.loot,

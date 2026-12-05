@@ -15,6 +15,9 @@ const registry = {
   'minecraft:stone_brick_slab': { air: false },
   'minecraft:moss_block': { air: false },
   'minecraft:bookshelf': { air: false },
+  'minecraft:chest': { air: false },
+  'minecraft:lantern': { air: false },
+  'minecraft:wheat': { air: false },
   'minecraft:smooth_quartz': { air: false },
   'minecraft:deepslate_bricks': { air: false },
   'minecraft:cracked_deepslate_bricks': { air: false },
@@ -117,11 +120,34 @@ console.log('\n2) protecao da estrutura vs blocos do jogador');
   A.onBlockBreak(evF);
   ok(!canceled, 'bloco posto pelo jogador pode ser quebrado de novo');
 
-  // madeira que NAO foi posta pelo jogador (piso da biblioteca) continua protegida
-  canceled = false;
-  const evF2 = { getLevel: () => ({ dimension: 'ResourceKey[minecraft:dimension / dreammaze:dreammaze]' }), getState: () => makeState('minecraft:oak_planks'), getPos: () => new P(wallPos[0] + 7, yWall, wallPos[1] + 7), setCanceled() { canceled = true; }, getPlayer: () => null };
-  A.onBlockBreak(evF2);
-  ok(canceled, 'material de sala NAO pode ser quebrado por quem nao pos');
+  // ---- regra nova: a CASCA da sala protege por posicao, o interior nao ----
+  let salaT = null;
+  for (let rx = -40; rx < 40 && !salaT; rx++) for (let rz = -40; rz < 40 && !salaT; rz++) {
+    const r = A.roomAt(rx, rz, 1);
+    if (r && r.id === 'biblioteca') salaT = r;
+  }
+  ok(!!salaT, 'biblioteca encontrada para o teste de sala', salaT ? salaT.ox + ',' + salaT.oz : '-');
+  const quebra = (x, y, z, id) => {
+    let c = false;
+    A.onBlockBreak({ getLevel: () => ({ dimension: 'ResourceKey[minecraft:dimension / dreammaze:dreammaze]' }),
+      getState: () => makeState(id), getPos: () => new P(x, y, z), setCanceled() { c = true; }, getPlayer: () => null });
+    return c;
+  };
+  if (salaT) {
+    const y0 = 1 * FPITCH + 1;
+    const ceu = y0 + (salaT.ceiling || 11);
+    ok(quebra(salaT.ox, y0 + 2, salaT.oz + 5, 'minecraft:bookshelf'), 'parede da sala protegida');
+    ok(quebra(salaT.ox + 5, y0, salaT.oz + 5, 'minecraft:bookshelf'), 'piso da sala protegido');
+    ok(quebra(salaT.ox + 5, ceu, salaT.oz + 5, 'minecraft:lantern'), 'teto/lanterna da sala protegidos');
+    ok(quebra(salaT.ox + 5, ceu + 3, salaT.oz + 5, 'minecraft:stone_bricks'), 'acima do teto da sala protegido (mesmo andar)');
+    ok(!quebra(salaT.ox + 5, y0 + 1, salaT.oz + 5, 'minecraft:chest'), 'bau no interior e quebravel');
+    ok(!!DMZ.lootGasto[(salaT.ox + 5) + ',' + (y0 + 1) + ',' + (salaT.oz + 5)], 'bau quebrado fica marcado');
+    ok(!quebra(salaT.ox + 6, y0 + 1, salaT.oz + 6, 'minecraft:wheat'), 'cultivo no interior e quebravel');
+    ok(!DMZ.lootGasto[(salaT.ox + 6) + ',' + (y0 + 1) + ',' + (salaT.oz + 6)], 'cultivo NAO fica marcado (rebrota)');
+    ok(!quebra(salaT.ox + 7, y0 + 1, salaT.oz + 7, 'minecraft:oak_planks'), 'movel no interior e quebravel (regra nova)');
+  }
+  // parede do labirinto fora de sala continua protegida
+  ok(quebra(wallPos[0], yWall, wallPos[1], 'minecraft:stone_bricks'), 'parede do labirinto protegida');
 
   // bloco de mod qualquer (nao e estrutura) continua quebravel
   canceled = false;

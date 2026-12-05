@@ -6,6 +6,7 @@
   "l": 24,
   "floor": 0,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -31,6 +32,7 @@
   "l": 24,
   "floor": 0,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -63,6 +65,7 @@
   "l": 24,
   "floor": 0,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -90,6 +93,7 @@
   "l": 24,
   "floor": 1,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -119,6 +123,7 @@
   "l": 24,
   "floor": 1,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -152,6 +157,7 @@
   "l": 24,
   "floor": 1,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -182,6 +188,7 @@
   "l": 24,
   "floor": 2,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -212,6 +219,7 @@
   "l": 24,
   "floor": 2,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -240,6 +248,7 @@
   "l": 24,
   "floor": 2,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -269,6 +278,7 @@
   "l": 24,
   "floor": 3,
   "ceiling": 14,
+  "mecanico": 1,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -327,6 +337,7 @@
   "l": 24,
   "floor": 3,
   "ceiling": 14,
+  "mecanico": 1,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -370,6 +381,7 @@
   "l": 24,
   "floor": 3,
   "ceiling": 14,
+  "mecanico": 1,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -421,6 +433,7 @@
   "l": 24,
   "floor": 4,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -450,6 +463,7 @@
   "l": 24,
   "floor": 4,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -477,6 +491,7 @@
   "l": 24,
   "floor": 4,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -505,6 +520,7 @@
   "l": 24,
   "floor": 5,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -537,6 +553,7 @@
   "l": 24,
   "floor": 5,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -565,6 +582,7 @@
   "l": 24,
   "floor": 5,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -593,6 +611,7 @@
   "l": 24,
   "floor": 6,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -621,6 +640,7 @@
   "l": 24,
   "floor": 6,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -647,6 +667,7 @@
   "l": 24,
   "floor": 6,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -678,6 +699,7 @@
   "l": 24,
   "floor": 7,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -712,6 +734,7 @@
   "l": 24,
   "floor": 7,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -741,6 +764,7 @@
   "l": 24,
   "floor": 7,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -782,6 +806,7 @@
   "l": 24,
   "floor": 8,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -809,6 +834,7 @@
   "l": 24,
   "floor": 8,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -839,6 +865,7 @@
   "l": 24,
   "floor": 8,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -866,6 +893,7 @@
   "l": 24,
   "floor": 9,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -898,6 +926,7 @@
   "l": 24,
   "floor": 9,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",
@@ -927,6 +956,7 @@
   "l": 24,
   "floor": 9,
   "ceiling": 11,
+  "mecanico": 0,
   "peso": 1,
   "palette": [
    "minecraft:air",

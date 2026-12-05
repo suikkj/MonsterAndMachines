@@ -115,14 +115,14 @@
       if (t > 45) { ms = 2; max = 1 }
       else if (t > 38) { ms = 4; max = 1 }
       else if (t > 30) { ms = 7; max = 2 }
-      else { ms = 12; max = 3 }
+      else { ms = 8; max = 3 }
     } else {
       // ms entre ticks: 50 = 20 tps
       if (t > 120) { ms = 2; max = 1 }
       else if (t > 70) { ms = 4; max = 1 }
       else if (t > 55) { ms = 6; max = 1 }
       else if (t > 48) { ms = 8; max = 2 }
-      else { ms = 12; max = 3 }
+      else { ms = 8; max = 3 }
     }
     return [ms, max]
   }
@@ -284,6 +284,7 @@
   // morto, lajes marcadas sem estar pintadas).
   DMZ.plates = {}
   DMZ.retry = {}
+  DMZ.lootGasto = DMZ.lootGasto || {}
   DMZ.roomCache = {}
   DMZ.roomN = 0
   DMZ.lvl = null
@@ -291,6 +292,7 @@
   DMZ.resendPend = {}
   DMZ.plateN = 0
   DMZ.builtCount = DMZ.builtCount | 0
+  DMZ.inited = false          // forca loadMods a rodar de novo (recarrega lootGasto)
   DMZ.ver = DMZ.ver || {}
   DMZ.stats = DMZ.stats || { ev: 0, enq: 0, built: 0, miss: 0, skip: 0, err: 0 }
   DMZ.queue = DMZ.queue || {}
@@ -722,7 +724,7 @@
       var bz = Math.ceil((rz * ROOM_REGION) / CELLP) * CELLP
       var k1 = (h >>> 9) % 9
       var k2 = (h >>> 17) % 9
-      out = { id: def.id, ox: bx + k1 * CELLP, oz: bz + k2 * CELLP, w: def.w, h: def.h, l: def.l, ceiling: def.ceiling || 11 }
+      out = { id: def.id, ox: bx + k1 * CELLP, oz: bz + k2 * CELLP, w: def.w, h: def.h, l: def.l, ceiling: def.ceiling || 11, mecanico: def.mecanico | 0 }
     }
     if (DMZ.roomN > 400) { DMZ.roomCache = {}; DMZ.roomN = 0 }
     DMZ.roomCache[key] = out
@@ -811,6 +813,9 @@
           var v = arr[(ry * r.l + rz2) * r.w + rx2]
           var st = pal[v]
           if (!st) continue
+          // qualquer bloco do interior que o jogador ja quebrou nao volta
+          // (bau, ouro do pedestal, movel, maquina): senao vira farm de bloco
+          if (DMZ.lootGasto && DMZ.lootGasto[x + ',' + (y0 + ry) + ',' + z]) continue
           if (ehContainer(st)) {
             // se a sala for colada de novo (chunk recarregado), NAO recria o
             // bau: recriar zerava o conteudo e o bau voltava com loot novo
@@ -1063,6 +1068,7 @@
         if (dg !== 1) continue
         if (h % 2 !== 0) continue
         if (isStairCore(x, z, f, Math.floor(cx / TILE_CHUNKS), Math.floor(cz / TILE_CHUNKS))) continue
+        if (DMZ.lootGasto && DMZ.lootGasto[x + ',' + y0 + ',' + z]) continue
         var curB = null
         try { curB = level.getBlockState(new BP(x, y0, z)) } catch (eB) { curB = null }
         if (mesmoBloco(curB, CHEST_STATE)) { n++; continue }
@@ -1087,6 +1093,15 @@
   function ehContainer(st) {
     var s = idDe(st)
     return s.indexOf('chest') >= 0 || s.indexOf('barrel') >= 0 || s.indexOf('shulker') >= 0
+  }
+
+  function podaMapa(m, max) {
+    var ks = [], k
+    for (k in m) ks.push(k)
+    if (ks.length <= max) return m
+    var out = {}, i
+    for (i = ks.length - max; i < ks.length; i++) out[ks[i]] = m[ks[i]]
+    return out
   }
 
   function markBuilt(key) {
@@ -1583,6 +1598,9 @@
   // TUDO que o gerador (ou a sala colada) escreve. Antes essa lista era so das
   // 4 pedras: assim que um andar virou bookshelf/quartz e as salas entraram,
   // esses blocos passaram a NAO ser reconhecidos como estrutura -> quebraveis.
+  var FAKE_PLAYER = null
+  try { FAKE_PLAYER = Java.loadClass('net.neoforged.neoforge.common.util.FakePlayer') } catch (efp) { FAKE_PLAYER = null }
+
   var MATS = {}
   var mi
   for (mi = 0; mi < WALL_MIX.length; mi++) MATS[WALL_MIX[mi].id] = 1
@@ -1592,15 +1610,13 @@
   MATS['minecraft:stone_brick_slab'] = 1
   MATS['minecraft:barrier'] = 1
   MATS['minecraft:ladder'] = 1
-  for (var rmi = 0; rmi < ROOMS_DEF.length; rmi++) {
-    var rpal = ROOMS_DEF[rmi].palette
-    for (mi = 0; mi < rpal.length; mi++) {
-      var rid = String(rpal[mi]).split('[')[0]
-      // tronco/folha das salas NAO protegem: as arvores do andar da caverna
-      // precisam continuar quebraveis
-      if (rid !== 'minecraft:air' && rid !== 'minecraft:oak_log' && rid !== 'minecraft:oak_leaves') MATS[rid] = 1
-    }
-  }
+  // NAO entra paleta de sala aqui: mobilia, bau, cultivo e maquina de Create
+  // precisam ser quebraveis. A casca da sala e' protegida por POSICAO
+  // (isStructurePos), nao por id.
+  // O que o jogador pode quebrar DENTRO da sala. Lanterna/vela ficam de fora:
+  // elas ficam na camada do teto e abririam buraco para o vazio entre lajes.
+  var SOLTO_RE = /chest|barrel|shulker|farmland|wheat|carrots|potatoes|beetroots|create:|crafting_table|carpet|_bed|rail|scaffolding|cobweb|flower_pot|potted|sign|banner|painting|item_frame|lever|button/
+  function ehSolto(id) { return SOLTO_RE.test(String(id)) }
 
   function blockIdOf(state) {
     try { return String(REG.BLOCK.getKey(state.getBlock())) } catch (e) { return '' }
@@ -1608,6 +1624,23 @@
 
   // a posicao faz parte da ESTRUTURA do labirinto? (laje, parede, poco, barreira)
   // fora dessas posicoes o jogador constroi e quebra o que quiser.
+  // null = fora de sala; {casca:true} = casca (protegida); {casca:false} = interior
+  function zonaSala(x, y, z, f) {
+    var rs = roomsNear(x, z, f)
+    var i
+    for (i = 0; i < rs.length; i++) {
+      var r = rs[i]
+      if (x < r.ox || x >= r.ox + r.w) continue
+      if (z < r.oz || z >= r.oz + r.l) continue
+      var y0 = f * FPITCH + 1
+      var ceil = y0 + (r.ceiling || 11)
+      if (y <= y0 || y >= ceil) return { casca: true }   // piso, teto e tudo acima
+      if (x === r.ox || x === r.ox + r.w - 1 || z === r.oz || z === r.oz + r.l - 1) return { casca: true }
+      return { casca: false }
+    }
+    return null
+  }
+
   function isStructurePos(x, y, z) {
     if (y < SEWAGE_Y0 || y > CEIL_Y) return false
     if (y < 0) {
@@ -1619,6 +1652,13 @@
     if ((y % FPITCH) < PLATE) return true               // laje (piso/teto)
     var f = Math.floor((y - PLATE) / FPITCH)
     if (f < 0 || f >= FLOORS) return false
+    // sala: a casca (piso, paredes, teto) protege; o conteudo nao.
+    // Sala-maquina (Create) tem o interior todo livre, inclusive o gerador.
+    try {
+      var zS = zonaSala(x, y, z, f)
+      if (zS) return zS.casca
+    } catch (eRm) { }
+
     var tx = Math.floor(x / TILE)
     var tz = Math.floor(z / TILE)
     if (wallAt(x, z, effBits(tx, tz, f), f, tx, tz)) return true
@@ -1765,13 +1805,52 @@
       var id = blockIdOf(event.getState())
       // estrutura = material do gerador OU posicao do gerador/sala
       var estrutural = !!MATS[id]
+      try {
+        var fq = Math.floor((pos.y - PLATE) / FPITCH)
+        var zq = (fq >= 0 && fq < FLOORS) ? zonaSala(pos.x, pos.y, pos.z, fq) : null
+        // interior de sala = livre (mobilia, cultivo, maquina de Create)
+        if (zq && !zq.casca) estrutural = false
+      } catch (ez) { }
       var incerto = false
       if (!estrutural) {
         try { estrutural = isStructurePos(pos.x, pos.y, pos.z) } catch (ep) { estrutural = true; incerto = true }
       }
-      if (!estrutural) return
+      if (!estrutural) {
+        // nao e' casca: bau, cultivo, mobilia e maquina de Create sao livres.
+        // So marca o que esta DENTRO de sala (ou container): marcar o mundo
+        // inteiro enchia o mapa com arvore/torre quebrada.
+        var marca = ehContainer(event.getState())
+        if (!marca) {
+          try {
+            var fq2 = Math.floor((pos.y - PLATE) / FPITCH)
+            var zq2 = (fq2 >= 0 && fq2 < FLOORS) ? zonaSala(pos.x, pos.y, pos.z, fq2) : null
+            marca = !!(zq2 && !zq2.casca)
+          } catch (ez2) { marca = false }
+        }
+        // cultivo e' gameplay normal: nao marca (senao a lavoura nunca rebrota)
+        if (marca && !/wheat|carrots|potatoes|beetroots|farmland|pumpkin|melon|sugar_cane|bamboo|berry/.test(id)) {
+          if (!DMZ.lootGasto) DMZ.lootGasto = {}
+          DMZ.lootGasto[pos.x + ',' + pos.y + ',' + pos.z] = 1
+          DMZ.dirty = true
+        }
+        return
+      }
+      // e' casca: protege. Excecao: mobilia solta que caiu na camada da casca
+      // (ex: bau em cima da laje) continua quebravel.
+      if (ehSolto(id) && !MATS[id]) return
       event.setCanceled(true)
-      if (pl && !incerto) {          // na duvida protege, mas nao pune
+      var podePunir = !!pl && !incerto
+      if (podePunir) {
+        // criativo/fake player (deployer, fake player de mod) nao leva susto
+        try { if (pl.isCreative && pl.isCreative()) podePunir = false } catch (ec) { }
+        try { if (FAKE_PLAYER && (pl instanceof FAKE_PLAYER)) podePunir = false } catch (eip) { }
+        try { if (String(pl.name).indexOf('[') === 0) podePunir = false } catch (en) { }
+        try {
+          var cnP = String(pl.getClass().getName())
+          if (cnP.indexOf('FakePlayer') >= 0 || cnP.indexOf('.fake.') >= 0) podePunir = false
+        } catch (ecn) { }
+      }
+      if (podePunir) {
         try { punirQuebra(pl, pos) } catch (ep2) { }
         try {
           var now = Date.now()
@@ -1851,11 +1930,18 @@
     if (!DMZ.dirty) return
     try {
       server.persistentData.putString('dreammaze.mods.v2', JSON.stringify(DMZ.mods))
+      try {
+        DMZ.lootGasto = podaMapa(DMZ.lootGasto || {}, 20000)
+        server.persistentData.putString('dreammaze.loot.v1', JSON.stringify(DMZ.lootGasto))
+      } catch (el) { }
       DMZ.dirty = false
     } catch (e) { console.error('[DreamMaze] save mods: ' + e) }
   }
 
   function loadMods(server) {
+    // o topo do script zera DMZ.inited a cada /kubejs reload; se havia
+    // alteracao de parede nao salva, grava antes de reler do persistentData
+    try { if (DMZ.dirty) saveMods(server) } catch (esm) { }
     DMZ.built = {}
     DMZ.plates = {}
     DMZ.retry = {}
@@ -1863,6 +1949,15 @@
     DMZ.lvlSrv = null
     DMZ.roomCache = {}
     DMZ.roomN = 0
+    try {
+      var rawLoot = server.persistentData.getString('dreammaze.loot.v1')
+      if (rawLoot) {
+        var lido = JSON.parse(rawLoot)
+        if (!DMZ.lootGasto) DMZ.lootGasto = {}
+        var lk
+        for (lk in lido) DMZ.lootGasto[lk] = lido[lk]
+      }
+    } catch (ell) { }
     DMZ.eff = {}
     DMZ.effCount = 0
     DMZ.gen = {}
@@ -1874,7 +1969,12 @@
     if (DMZ.modsVer !== 2) { DMZ.mods = {}; DMZ.modsVer = 2; DMZ.dirty = true }
     try {
       var raw = server.persistentData.getString('dreammaze.mods.v2')
-      if (raw && raw.length > 2) DMZ.mods = JSON.parse(raw)
+      if (raw && raw.length > 2) {
+        var lidoM = JSON.parse(raw)
+        if (!DMZ.mods) DMZ.mods = {}
+        var mk2
+        for (mk2 in lidoM) DMZ.mods[mk2] = lidoM[mk2]
+      }
     } catch (e) { console.error('[DreamMaze] load mods: ' + e) }
     console.info('[DreamMaze] overlay carregado: ' + Object.keys(DMZ.mods).length + ' paredes alteradas')
   }
@@ -2425,13 +2525,13 @@
     }
   }
 
-  function rebuild(ctx, r) {
+  function rebuild(ctx, r, force) {
     var player = ctx.source.player
     if (!player) return 0
     var server = player.level.getServer()
     var lvl = dreamLevel(server)
     if (!lvl) { msg(ctx, 'Dimensao nao encontrada'); return 0 }
-    r = Math.max(1, Math.min(24, r | 0))
+    r = Math.max(1, Math.min(12, r | 0))
     var ccx = Math.floor(player.x) >> 4
     var ccz = Math.floor(player.z) >> 4
     var pf = Math.floor((player.y - PLATE) / FPITCH)
@@ -2439,6 +2539,25 @@
     if (pf >= FLOORS) pf = FLOORS - 1
     var src = lvl.getChunkSource()
     var n = 0
+    // force: libera o que o jogador quebrou, so na area e nos andares afetados.
+    // UMA passada (antes eram 625 chunks x 20 mil chaves dentro do laco).
+    if (force && DMZ.lootGasto) {
+      var x0 = (ccx - r) * 16, x1 = (ccx + r) * 16 + 15
+      var z0 = (ccz - r) * 16, z1 = (ccz + r) * 16 + 15
+      var fy0 = Math.max(0, pf - 1) * FPITCH
+      var fy1 = (Math.min(FLOORS - 1, pf + 1) * FPITCH) + WALLH + PLATE
+      var apagar = [], gk, gp
+      for (gk in DMZ.lootGasto) {
+        gp = gk.split(',')
+        var gx = +gp[0], gy = +gp[1], gz = +gp[2]
+        if (gx < x0 || gx > x1 || gz < z0 || gz > z1) continue
+        if (gy < fy0 || gy > fy1) continue
+        apagar.push(gk)
+      }
+      var ai
+      for (ai = 0; ai < apagar.length; ai++) delete DMZ.lootGasto[apagar[ai]]
+      DMZ.dirty = true
+    }
     for (var ff = pf; ff >= pf - 1; ff--) {
       if (ff < 0) continue
       for (var dx = -r; dx <= r; dx++) {
@@ -2531,10 +2650,14 @@
     pickMix: pickMix,
     paintChunkLayer: paintChunkLayer,
     placaCrua: placaCrua,
+    podaMapa: podaMapa,
+    zonaSala: zonaSala,
     idDe: idDe,
     budgetAgora: budgetAgora,
     tickInfo: tickInfo,
     drainQueue: drainQueue,
+    saveMods: saveMods,
+    loadMods: loadMods,
     buildUnderPlayers: buildUnderPlayers,
     enqueue: enqueue,
     markBuilt: markBuilt,
@@ -2556,6 +2679,8 @@
     enqueue: enqueue,
     scanAround: scanAround,
     drainQueue: drainQueue,
+    saveMods: saveMods,
+    loadMods: loadMods,
     onChunkLoad: onChunkLoad,
     shiftOneWall: shiftOneWall,
     markBuilt: markBuilt,
@@ -2643,6 +2768,12 @@
       }
       if (!DMZ.inited) { DMZ.inited = true; loadMods(server) }
       DMZ.resendTick = 0
+      if (tc % 600 === 0) {
+        DMZ.retry = podaMapa(DMZ.retry || {}, 4000)
+        DMZ.breakMsg = podaMapa(DMZ.breakMsg || {}, 500)
+        DMZ.punT = podaMapa(DMZ.punT || {}, 500)
+        DMZ.queueN = Object.keys(DMZ.queue).length
+      }
       // reenvios que nao couberam no tick anterior
       if (DMZ.resendPend) {
         var rpN = 0, rpk
@@ -2739,16 +2870,22 @@
         C.literal('dreammaze')
           .executes(function (ctx) { return status(ctx) })
           .then(C.literal('enter')
+            .requires(function (src) { return src.hasPermission(2) })
             .executes(function (ctx) { return enter(ctx, 1) })
             .then(C.argument('andar', A.INTEGER.create(event))
               .executes(function (ctx) { return enter(ctx, A.INTEGER.getResult(ctx, 'andar')) })))
           .then(C.literal('leave').executes(function (ctx) { return leave(ctx) }))
           .then(C.literal('status').executes(function (ctx) { return status(ctx) }))
-          .then(C.literal('debug').executes(function (ctx) { return debugCmd(ctx) }))
+          .then(C.literal('debug')
+            .requires(function (src) { return src.hasPermission(2) })
+            .executes(function (ctx) { return debugCmd(ctx) }))
           .then(C.literal('rebuild')
-            .executes(function (ctx) { return rebuild(ctx, 8) })
+            .requires(function (src) { return src.hasPermission(2) })
+            .executes(function (ctx) { return rebuild(ctx, 8, false) })
             .then(C.argument('raio', A.INTEGER.create(event))
-              .executes(function (ctx) { return rebuild(ctx, A.INTEGER.getResult(ctx, 'raio')) })))
+              .executes(function (ctx) { return rebuild(ctx, A.INTEGER.getResult(ctx, 'raio'), false) })
+              .then(C.literal('force')
+                .executes(function (ctx) { return rebuild(ctx, A.INTEGER.getResult(ctx, 'raio'), true) }))))
           .then(C.literal('remodel')
             .requires(function (src) { return src.hasPermission(2) })
             .executes(function (ctx) { return remodel(ctx, 4) })
