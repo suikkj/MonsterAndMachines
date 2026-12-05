@@ -12,7 +12,9 @@
 set -e
 
 AQUI="$(cd "$(dirname "$0")" && { pwd -W 2>/dev/null || pwd; })"
-REPO_URL="https://github.com/suikkj/MonsterAndMachines.git"
+# a URL leva o usuario de proposito: o GCM tem DUAS contas (DoceVenenoModa e
+# suikkj) e, sem o usuario, abre um dialogo invisivel e o push trava no timeout.
+REPO_URL="https://suikkj@github.com/suikkj/MonsterAndMachines.git"
 WORK="${LOCALAPPDATA:-C:/Users/lucas/AppData/Local}/Temp/mm-backup-$$"
 MSG="${1:-backup: dreammaze $(date '+%Y-%m-%d %H:%M')}"
 
@@ -32,7 +34,7 @@ if git diff --cached --quiet; then
 else
   git commit -q -m "$MSG"
   echo ">> enviando"
-  GIT_TERMINAL_PROMPT=0 git push -q origin main
+  GIT_TERMINAL_PROMPT=0 timeout 180 git push -q origin main
   echo ">> OK: $(git log --oneline -1)"
 fi
 
