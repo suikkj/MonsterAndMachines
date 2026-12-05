@@ -1028,8 +1028,21 @@
   var SHIFT_WAVE = 2          // paredes que fecham na onda (e reabrem 5 s depois)
   var SHIFT_REOPEN = 100      // ticks ate reabrir (5 s)
   var SHIFT_MAX_DIST = 6      // raio em celulas ao redor do jogador (era 4)
-  var BUILD_BUDGET_MS = 28    // orcamento por tick para construir chunk-andares (era 12)
-  var BUILD_MAX_PER_TICK = 6  // teto de chunk-andares por tick (~1k blocos cada)
+  var BUILD_BUDGET_MS = 10    // orcamento por tick (28 ms derrubava o TPS)
+  var BUILD_MAX_PER_TICK = 2  // teto de chunk-andares por tick (~1k blocos cada)
+
+  // orcamento adaptativo: se o servidor ja esta atrasado, constroi quase nada
+  function budgetAgora(server) {
+    var ms = BUILD_BUDGET_MS, max = BUILD_MAX_PER_TICK
+    try {
+      var t = 0
+      try { t = server.getAverageTickTime() } catch (e1) { t = 0 }
+      if (t > 45) { ms = 2; max = 1 }
+      else if (t > 35) { ms = 4; max = 1 }
+      else if (t > 28) { ms = 7; max = 2 }
+    } catch (e) { }
+    return [ms, max]
+  }
 
   // anel de 8 posicoes ao redor da coluna central do poco (ordem horaria)
   var RINGX = [0, 1, 2, 2, 2, 1, 0, 0]
@@ -2819,6 +2832,8 @@
   // o chunk antigo e o jogador bate em bloco que nao existe na tela ("invisivel").
   function resendNear(level, cx, cz) {
     if (!CHUNK_PKT) return 0
+    // nao inundar o cliente: teto de pacotes de chunk por tick
+    if ((DMZ.resendTick | 0) >= 4) return 0
     var n = 0
     try {
       var players = level.getServer().getPlayerList().getPlayers()
@@ -2837,6 +2852,7 @@
         }
         pl.connection.send(pkt)
         n++
+        DMZ.resendTick = (DMZ.resendTick | 0) + 1
       }
       DMZ.stats.resend = (DMZ.stats.resend | 0) + n
     } catch (e) {
@@ -2850,8 +2866,10 @@
     var lvl = null
     var t0 = Date.now()
     var done = 0
+    var orc = budgetAgora(server)
+    DMZ.budgetMs = orc[0]
     for (var k in DMZ.queue) {
-      if (done >= BUILD_MAX_PER_TICK || (Date.now() - t0) > BUILD_BUDGET_MS) break
+      if (done >= orc[1] || (Date.now() - t0) > orc[0]) break
       if (!lvl) lvl = dreamLevel(server)
       if (!lvl) return
       var e = DMZ.queue[k]
@@ -2877,6 +2895,7 @@
         }
         markBuilt(key)
         DMZ.stats.msLast = (DMZ.stats.msLast | 0) + (Date.now() - tItem)
+        DMZ.stats.builtJanela = (DMZ.stats.builtJanela | 0) + 1
       } catch (err) {
         DMZ.stats.err++
         console.error('[DreamMaze] build ' + key + ': ' + err)
@@ -2999,6 +3018,10 @@
       '  ticks engasgados: ' + (DMZ.stats.stall | 0))
     lines.push('fila: ' + DMZ.queueN + '  cache gerador: ' + Object.keys(DMZ.gen).length +
       '  marcados: ' + Object.keys(DMZ.built).length)
+    var tms = -1
+    try { tms = ctx.source.getServer().getAverageTickTime() } catch (eT) { }
+    lines.push('tick medio: ' + (tms < 0 ? '?' : (Math.round(tms * 10) / 10) + ' ms (' + Math.round(1000 / Math.max(1, tms)) + ' tps)') +
+      '  orcamento: ' + (DMZ.budgetMs | 0) + ' ms  ms/chunk: ' + (DMZ.stats.msAvg | 0))
     if (player && lvl) {
       var cx = Math.floor(player.x) >> 4
       var cz = Math.floor(player.z) >> 4
@@ -3334,6 +3357,7 @@
       var stalled = delta > 250
       if (stalled) DMZ.stats.stall = (DMZ.stats.stall | 0) + 1
       if (!DMZ.inited) { DMZ.inited = true; loadMods(server) }
+      DMZ.resendTick = 0
       if (tc % 100 === 0) saveMods(server)
       // 1) o chunk em que o jogador esta sai na hora (sem chao plano embaixo)
       if (!stalled && tc % 5 === 0) { try { buildUnderPlayers(server) } catch (eu) { DMZ.stats.err++ } }
@@ -3345,8 +3369,12 @@
         console.info('[DreamMaze] fila=' + DMZ.queueN + ' construidos=' + DMZ.stats.built +
           ' urgentes=' + (DMZ.stats.urgent | 0) +
           ' ms_desde_ultimo_aviso=' + (DMZ.stats.msLast | 0) +
-          ' stalls=' + (DMZ.stats.stall | 0))
+          ' stalls=' + (DMZ.stats.stall | 0) +
+          ' ms/chunk=' + (DMZ.stats.msAvg | 0) + ' orc=' + (DMZ.budgetMs | 0))
+        var quantos = (DMZ.stats.builtJanela | 0)
+        DMZ.stats.msAvg = quantos > 0 ? (DMZ.stats.msLast / quantos) : 0
         DMZ.stats.msLast = 0
+        DMZ.stats.builtJanela = 0
       }
       try { stepAnims() } catch (ea) { DMZ.stats.err++ }
       if (DMZ.reopenQ && DMZ.reopenQ.length) {
