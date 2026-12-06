@@ -625,7 +625,7 @@ console.log('20) welcome back (placa depois de morrer)');
 console.log('\n14) /horror test <evento> <jogador>');
 {
   const evs = H.eventosTeste || [];
-  ok(evs.length === 29, '29 eventos no comando', evs.length);
+  ok(evs.length === 33, '33 eventos no comando', evs.length);
 
   const lvA = novoLevel();
   const alvo = novoPlayer('Undy55', 100.5, 46.5, 100.5, lvA);

@@ -58,6 +58,13 @@
         { id: 'minecraft:gravel', w: 6 },
         { id: 'minecraft:coal_ore', w: 5 },
         { id: 'minecraft:iron_ore', w: 3 }],
+    // andar 7: arquivo de lama (paleta do mapa DontTurnLeft: mud + madeira
+    // escura + estante). Tudo bloco cheio; `mud_brick_wall` nao entra porque
+    // parede vazada contradiz "as paredes sao macicas".
+    6: [{ id: 'minecraft:mud_bricks', w: 45 },
+        { id: 'minecraft:packed_mud', w: 25 },
+        { id: 'minecraft:stripped_spruce_wood', w: 20 },
+        { id: 'minecraft:bookshelf', w: 10 }],
     // andar 8: aniversario/playroom -- parede acolchoada rosa e branca
     7: [{ id: 'minecraft:white_concrete', w: 56 },
         { id: 'minecraft:pink_concrete', w: 44 }]
@@ -1003,6 +1010,43 @@
     return n
   }
 
+  // ---- luz sem fonte (andar 7) --------------------------------------------
+  // `minecraft:light` e' invisivel e nao tem block entity: a luz existe sem
+  // luminaria. Fica na camada do teto, que ja e' protegida por posicao.
+  var LIGHT_FLOOR = 6
+  var LIGHT_STEP = 2
+  var LIGHT_OFF = 6          // 6 acima do piso; no teto (19) nao ilumina o chao
+  var LIGHT_STATE = null
+
+  function buildHiddenLight(level, cx, cz, f, bits) {
+    if (f !== LIGHT_FLOOR) return 0
+    if (!LIGHT_STATE) {
+      try { LIGHT_STATE = stateOfSpec('minecraft:light[level=12]') } catch (eL) { LIGHT_STATE = null }
+    }
+    if (!LIGHT_STATE) return 0
+    var bx = cx * 16
+    var bz = cz * 16
+    var y = f * FPITCH + PLATE + LIGHT_OFF
+    var tx = Math.floor(cx / TILE_CHUNKS)
+    var tz = Math.floor(cz / TILE_CHUNKS)
+    var rooms = roomsNear(bx + 8, bz + 8, f)
+    var n = 0, lx, lz, x, z, c
+    for (lz = 0; lz < 16; lz++) {
+      for (lx = 0; lx < 16; lx++) {
+        x = bx + lx
+        z = bz + lz
+        if (mod(x, CELLP) !== 6 || mod(z, CELLP) !== 6) continue
+        c = cellOf(x, z)
+        if (mod(c[0], LIGHT_STEP) !== 0 || mod(c[1], LIGHT_STEP) !== 0) continue
+        if (wallAt(mod(x, TILE), mod(z, TILE), bits, f, tx, tz)) continue
+        if (rooms.length && inRoom(rooms, x, z)) continue   // nao poe luz na mobilia
+        level.setBlock(new BP(x, y, z), LIGHT_STATE, 2)
+        n++
+      }
+    }
+    return n
+  }
+
   // ---- quadros do museu ---------------------------------------------------
   // Pintura no Minecraft e ENTIDADE, nao bloco: o .schem do WorldEdit veio sem
   // a lista `Entities`, entao os quadros nao atravessaram o export. Aqui eles
@@ -1392,6 +1436,7 @@
     buildTrees(level, cx, cz, f)
     if (f !== NARROW_FLOOR) buildChests(level, cx, cz, f, bits)
     buildLamps(level, cx, cz, f, bits)
+    buildHiddenLight(level, cx, cz, f, bits)
     markPasted(cx, cz, f)
     return n
   }
@@ -1713,6 +1758,7 @@
   MATS['minecraft:stone_brick_slab'] = 1
   MATS['minecraft:barrier'] = 1
   MATS['minecraft:ladder'] = 1
+  MATS['minecraft:light'] = 1
   // NAO entra paleta de sala aqui: mobilia, bau, cultivo e maquina de Create
   // precisam ser quebraveis. A casca da sala e' protegida por POSICAO
   // (isStructurePos), nao por id.
@@ -2801,6 +2847,7 @@
     sewageTop: SEWAGE_TOP,
     sewageY0: SEWAGE_Y0,
     lampFloor: LAMP_FLOOR,
+    lightFloor: LIGHT_FLOOR, lightY: LIGHT_OFF,
     fineOpen: fineOpen,
     fineBits: fineBits,
     stateOfSpec: stateOfSpec,

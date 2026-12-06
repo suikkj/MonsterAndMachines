@@ -28,12 +28,12 @@
     chunk: {},
     proxFalsa: 0,
     log: [],
-    calmo: {}, mortes: {}, dim: {}, pos: {}, parado: {}, perseguindo: {}, corr: {}, agua: null,
+    calmo: {}, mortes: {}, dim: {}, pos: {}, parado: {}, perseguindo: {}, corr: {}, silencio: {}, agua: null,
     setor: {},
     visitas: {},
     visitaN: 0,
     proximo: {},
-    stats: { foot: 0, torch: 0, collapse: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, texto: 0, instavel: 0, calmaria: 0, relogio: 0, respiro: 0, perseguicao: 0, fita: 0, voltar: 0, aguasobe: 0, nadarEscuro: 0, correnteza: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0 }
+    stats: { foot: 0, torch: 0, collapse: 0, sleep: 0, repaint: 0, react4: 0, refaz: 0, placa: 0, falsa: 0, separar: 0, lampada: 0, eventos: 0, texto: 0, instavel: 0, calmaria: 0, relogio: 0, respiro: 0, perseguicao: 0, fita: 0, voltar: 0, aguasobe: 0, nadarEscuro: 0, correnteza: 0, kids: 0, voz: 0, coracao: 0, janela: 0, cego: 0, escuridao: 0, gaoler: 0, shriek: 0, silencio: 0, fantasma: 0, cegueira: 0, enchente: 0 }
   }
   DMZ.horror = H
 
@@ -469,6 +469,10 @@
     aguasobe: 60000,      // 50 min
     nadarEscuro: 14400,   // 12 min
     correnteza: 18000,    // 15 min
+    silencio: 18000,      // 15 min
+    fantasma: 24000,      // 20 min
+    cegueira: 30000,      // 25 min
+    enchente: 24000,      // 20 min (esgoto, com aviso)
     pingo: 200            // ambiencia do esgoto (nao e susto)
   }
   var CALMO_TICKS = 3600      // 3 min de silencio depois da calmaria
@@ -684,6 +688,7 @@
 
   // ---------------------------------------------- esgoto: pingos ----------
   function pingo(l, p) {
+    if (H.silencio[nome(p)] && H.t < H.silencio[nome(p)]) return false
     var x = p.x + (Math.random() - 0.5) * 16
     var z = p.z + (Math.random() - 0.5) * 16
     snd(l, x, -18, z, 'minecraft:block.pointed_dripstone.drip_water', 0.5, 0.9)
@@ -848,8 +853,114 @@
     return true
   }
 
+  // ---------------------------------------------- apaga a luz sem fonte ---
+  // Andar 7 tem `minecraft:light` no teto; `escuro` remove os blocos num raio
+  // e devolve 10 s depois. E' o unico jeito de escurecer um andar sem tocha.
+  function apagaLuz(l, p, f) {
+    var y = f * CFG.fpitch + CFG.plate + (CFG.lightY || 6)
+    var px = Math.floor(p.x), pz = Math.floor(p.z)
+    var apagadas = []
+    var x, z, st, id
+    for (x = px - 10; x <= px + 10; x++) {
+      for (z = pz - 10; z <= pz + 10; z++) {
+        st = bst(l, x, y, z)
+        if (!st) continue
+        try { id = String(st.getBlock().builtInRegistryHolder().key().location()) } catch (e) { continue }
+        if (id !== 'minecraft:light') continue
+        apagadas.push([x, y, z, st])
+        try { l.setBlock(new BP(x, y, z), airState(), 3) } catch (e2) { }
+      }
+    }
+    if (!apagadas.length) return false
+    later(200, function () {
+      var q
+      for (q = 0; q < apagadas.length; q++) {
+        try { l.setBlock(new BP(apagadas[q][0], apagadas[q][1], apagadas[q][2]), apagadas[q][3], 3) } catch (e3) { }
+      }
+    })
+    H.stats.escuridao++
+    return true
+  }
+
+  // ---------------------------------------------- silencio (sem som) ------
+  function silencio(l, p) {
+    var nm = nome(p)
+    H.silencio[nm] = H.t + 200
+    snd(l, p.x, p.y, p.z, 'minecraft:block.note_block.chime', 0.18, 0.4)
+    try { p.tell(Text.literal('\u00a78...')) } catch (e) { }
+    H.stats.silencio++
+    return true
+  }
+
+  // ---------------------------------------------- placa fantasma ----------
+  // Placa em branco nasce aos pes do jogador e ganha texto 3 s depois: o
+  // susto e' a mudanca, nao a placa. Mesmo data merge de placaLivre.
+  function fantasma(l, p) {
+    var s = srv(l)
+    if (!s) return false
+    var x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z)
+    if (!ar(l, x, y, z) || !solido(l, x, y - 1, z)) return false
+    cmd(s, 'execute in ' + DMZ_DIM + ' run setblock ' + x + ' ' + y + ' ' + z + ' minecraft:oak_sign')
+    cmd(s, 'execute in ' + DMZ_DIM + ' run data merge block ' + x + ' ' + y + ' ' + z +
+      ' {front_text:{color:"black",has_glowing_text:0b,messages:["","","",""]}}')
+    later(60, function () {
+      cmd(s, 'execute in ' + DMZ_DIM + ' run data merge block ' + x + ' ' + y + ' ' + z +
+        ' {front_text:{color:"dark_red",has_glowing_text:1b,messages:[' +
+        j1('voce nao') + ',' + j1('esta sozinho') + ',"",""]}}')
+      snd(l, x, y, z, 'minecraft:block.wood.break', 0.45, 0.6)
+    })
+    // a placa nao fica no mundo: some 12 s depois (o susto e' a mudanca)
+    later(240, function () {
+      try {
+        var st = bst(l, x, y, z)
+        var id = st ? String(st.getBlock().builtInRegistryHolder().key().location()) : ''
+        if (id.indexOf('sign') >= 0) l.setBlock(new BP(x, y, z), arState(), 3)
+      } catch (eR) { }
+    })
+    H.stats.fantasma++
+    return true
+  }
+
+  // ---------------------------------------------- night vision falha ------
+  function cegueira(l, p) {
+    var s = srv(l)
+    if (!s) return false
+    cmd(s, 'effect give ' + nome(p) + ' minecraft:night_vision 8 0 true')
+    later(80, function () {
+      // blindness escurece sem apagar uma night vision que o jogador ja tinha
+      cmd(s, 'effect give ' + nome(p) + ' minecraft:blindness 2 0 true')
+      snd(l, p.x, p.y, p.z, 'minecraft:entity.vex.charge', 0.6, 0.8)
+    })
+    H.stats.cegueira++
+    return true
+  }
+
+  // ---------------------------------------------- enchente avisada --------
+  // O esgoto ja tem `aguasobe`; aqui ele ganha aviso e cooldown curto para
+  // a agua subir de forma recorrente em vez de uma vez por sessao.
+  function enchente(l, p) {
+    if (H.agua) return false
+    if (!waterState()) return false
+    if (!cdOk('enchente_' + nome(p), EV_CD.enchente)) return false
+    later(100, function () {
+      try {
+        if (!aguasobe(l, p)) return
+        snd(l, p.x, p.y, p.z, 'minecraft:block.bell.resonate', 0.9, 0.6)
+        try { p.tell(Text.literal('\u00a73A agua esta subindo.')) } catch (e) { }
+        H.stats.enchente++
+      } catch (e2) { }
+    })
+    return true
+  }
+
   // ------------------------------------------------------- 8. sustos leves ---
   function susto(nomeEv, l, p, f) {
+    // silencio: enquanto ativo, os eventos SONOROS nao disparam. O proprio
+    // evento `silencio` passa, senao ele se bloquearia.
+    if (nomeEv !== 'silencio' && H.silencio[nome(p)] && H.t < H.silencio[nome(p)]) {
+      if (nomeEv === 'foot' || nomeEv === 'heart' || nomeEv === 'voz' || nomeEv === 'kids' ||
+          nomeEv === 'janela' || nomeEv === 'gaoler' || nomeEv === 'pingo' || nomeEv === 'amb') return
+    }
     H.stats.eventos++
     try {
       H.log.push(nomeEv)
@@ -858,6 +969,7 @@
     if (nomeEv === 'foot') { passoAtras(l, p); return }
     if (nomeEv === 'sono') { dormirTeleporte(l, p); return }
     if (nomeEv === 'amb') {
+      if (H.silencio[nome(p)] && H.t < H.silencio[nome(p)]) return
       snd(l, p.x + (Math.random() - 0.5) * 26, p.y, p.z + (Math.random() - 0.5) * 26, 'minecraft:ambient.cave', 0.7, 0.9)
       return
     }
@@ -887,7 +999,10 @@
       H.stats.cego++
       return
     }
-    if (nomeEv === 'escuro') { andar4Reage(l, p, f); return }
+    if (nomeEv === 'escuro') {
+      if (f === (CFG.lightFloor || 6)) { apagaLuz(l, p, f); return }
+      andar4Reage(l, p, f); return
+    }
     if (nomeEv === 'gaoler') {
       var i
       for (i = 0; i < 4; i++) {
@@ -923,6 +1038,10 @@
     if (nomeEv === 'fita') { fita(l, p); return }
     if (nomeEv === 'pingo') { pingo(l, p); return }
     if (nomeEv === 'aguasobe') { aguasobe(l, p); return }
+    if (nomeEv === 'silencio') { silencio(l, p); return }
+    if (nomeEv === 'fantasma') { fantasma(l, p); return }
+    if (nomeEv === 'cegueira') { cegueira(l, p); return }
+    if (nomeEv === 'enchente') { enchente(l, p); return }
     if (nomeEv === 'nadarEscuro') { nadarEscuro(l, p); return }
     if (nomeEv === 'correnteza') { correnteza(l, p); return }
     if (nomeEv === 'voltar') { boasVindas(l, p); return }
@@ -962,18 +1081,18 @@
     var pool = ['foot', 'foot', 'amb', 'amb']
     if (f === 0) { pool.push('kids', 'foot', 'separar', 'relogio', 'fita'); }
     if (f === 1) { pool.push('heart', 'repaint', 'repaint', 'kids', 'amb', 'instavel', 'relogio', 'respiro'); }
-    if (f === 2) { pool.push('janela', 'cego', 'repaint', 'heart', 'separar', 'texto', 'respiro', 'calmaria'); }
+    if (f === 2) { pool.push('janela', 'cego', 'repaint', 'heart', 'separar', 'texto', 'respiro', 'calmaria', 'silencio', 'fantasma', 'cegueira'); }
     if (f === 3) { pool.push('escuro', 'voz', 'gaoler', 'escuro', 'cego', 'texto', 'instavel', 'respiro', 'calmaria', 'perseguicao'); }
     if (f === 4) { pool.push('refaz', 'respiro', 'calmaria'); }
     if (f === 4) { pool.push('voz', 'amb', 'foot', 'janela'); }
     if (f === 5) { pool.push('desaba', 'desaba', 'foot', 'heart', 'refaz', 'perseguicao'); }
-    if (f >= 6) { pool.push('desaba', 'escuro', 'voz', 'heart', 'refaz', 'perseguicao'); }
+    if (f >= 6) { pool.push('desaba', 'escuro', 'voz', 'heart', 'refaz', 'perseguicao', 'silencio', 'fantasma', 'cegueira'); }
     if (f === CFG.lampFloor) { pool.push('lampada', 'lampada'); }
     if (f === -1) {
       // ESGOTO tem pool proprio e NAO passa pela logica de setor: ela trocava
       // o pool inteiro por ['foot','amb','heart'], e correnteza/aguasobe/
       // nadarEscuro nunca podiam ser sorteados para quem estava no esgoto.
-      return ['pingo', 'pingo', 'pingo', 'amb', 'nadarEscuro', 'correnteza', 'aguasobe', 'respiro']
+      return ['pingo', 'pingo', 'pingo', 'amb', 'nadarEscuro', 'correnteza', 'enchente', 'respiro']
     }
     // setores: perto da entrada o susto e raro e leve; longe, pesado
     if (setor === 0) {
@@ -1212,10 +1331,10 @@
 
   // ordem por CATEGORIA (som -> visual -> estrutura -> esgoto -> meta)
   var CATEGORIAS = [
-    ['SOM', ['foot', 'heart', 'voz', 'kids', 'janela', 'pingo', 'amb', 'gaoler']],
-    ['VISUAL', ['cego', 'escuro', 'texto', 'instavel', 'lampada', 'placa', 'falsa']],
+    ['SOM', ['foot', 'heart', 'voz', 'kids', 'janela', 'pingo', 'amb', 'gaoler', 'silencio']],
+    ['VISUAL', ['cego', 'escuro', 'texto', 'instavel', 'lampada', 'placa', 'falsa', 'fantasma', 'cegueira']],
     ['ESTRUTURA', ['desaba', 'repaint', 'separar', 'refaz', 'perseguicao', 'fita']],
-    ['ESGOTO', ['aguasobe', 'nadarEscuro', 'correnteza', 'respiro']],
+    ['ESGOTO', ['aguasobe', 'nadarEscuro', 'correnteza', 'respiro', 'enchente']],
     ['META', ['calmaria', 'relogio', 'voltar', 'sono']]
   ]
 
@@ -1231,7 +1350,7 @@
   var EVENTOS_TESTE = ['foot', 'kids', 'heart', 'voz', 'janela', 'cego', 'gaoler', 'escuro',
     'desaba', 'repaint', 'calmaria', 'relogio', 'respiro', 'perseguicao', 'fita', 'pingo',
     'aguasobe', 'nadarEscuro', 'correnteza', 'voltar', 'texto', 'instavel', 'lampada',
-    'placa', 'falsa', 'separar', 'refaz', 'sono', 'amb']
+    'placa', 'falsa', 'separar', 'refaz', 'sono', 'amb', 'silencio', 'fantasma', 'cegueira', 'enchente']
 
   // /horror test <evento> [alvo]   -- alvo = nick ou @a
   function montaTeste(C) {

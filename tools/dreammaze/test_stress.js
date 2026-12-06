@@ -18,7 +18,7 @@ for (const id of ['stone_bricks', 'cracked_stone_bricks', 'mossy_stone_bricks', 
   'barrier', 'ladder', 'bookshelf', 'smooth_quartz', 'deepslate_bricks', 'cracked_deepslate_bricks',
   'oak_planks', 'spruce_planks', 'stone', 'andesite', 'calcite', 'tuff', 'gravel', 'coal_ore', 'iron_ore',
   'oak_log', 'oak_leaves', 'chest', 'torch', 'wall_torch', 'lantern', 'glowstone', 'sculk', 'sculk_vein',
-  'lamp_on', 'lamp_off',
+  'lamp_on', 'lamp_off', 'packed_mud', 'stripped_spruce_wood', 'light',
   'mud_bricks', 'deepslate_tiles', 'water', 'lantern', 'netherrack'])
   if (!registry['minecraft:' + id]) registry['minecraft:' + id] = { air: false };
 for (const id of ['dreammaze:lamp_on', 'dreammaze:lamp_off']) if (!registry[id]) registry[id] = { air: false };
@@ -191,7 +191,37 @@ for (let bloco = 0; bloco < TOTAL / passoBloco; bloco++) {
   if (agua > picoAgua) picoAgua = agua;
 }
 // deixa qualquer enchente em andamento terminar
-passo(4000, srv);
+passo(4000, srv);   // drena a enchente que estava em andamento
+
+// cobertura deterministica dos eventos novos: com GAP_GLOBAL de 2700 ticks,
+// deixar na sorte e' loteria. H.agua tem que estar null aqui.
+const _pl = srv.getPlayerList().getPlayers();
+const _pMid = _pl.get(2);
+const _pSew = _pl.get(4);
+H.test('silencio', lv, _pMid, 3);
+H.test('fantasma', lv, _pMid, 3);
+H.test('cegueira', lv, _pMid, 3);
+H.test('enchente', lv, _pSew, -1);
+passo(4000, srv);   // sobe, fica cheia 60 s e desce
+ok(H.stats.silencio > 0, 'silencio dispara', H.stats.silencio);
+ok(H.stats.fantasma > 0, 'fantasma cria placa', H.stats.fantasma);
+ok(H.stats.cegueira > 0, 'cegueira dispara', H.stats.cegueira);
+ok(H.stats.enchente > 0, 'enchente dispara com aviso', H.stats.enchente);
+
+// silencio abafa evento sonoro de verdade
+const _fAntes = H.stats.foot;
+H.test('silencio', lv, _pMid, 3);
+H.test('foot', lv, _pMid, 3);
+ok(H.stats.foot === _fAntes, 'silencio abafa foot', H.stats.foot - _fAntes);
+
+// escuro apaga a luz invisivel do andar 7 e devolve 10 s depois
+const _sx = Math.floor(_pMid.x), _sz = Math.floor(_pMid.z), _ly = 6 * 22 + 2 + 6;
+for (let _i = -1; _i <= 1; _i++) lv.setBlock({ x: _sx + _i, y: _ly, z: _sz }, stateFor('minecraft:light'));
+H.test('escuro', lv, _pMid, 6);
+ok(lv.getBlockState({ x: _sx, y: _ly, z: _sz }).isAir(), 'escuro apaga a luz invisivel', lv.getBlockState({ x: _sx, y: _ly, z: _sz }).id);
+passo(220, srv);
+ok(!lv.getBlockState({ x: _sx, y: _ly, z: _sz }).isAir(), 'a luz volta depois', lv.getBlockState({ x: _sx, y: _ly, z: _sz }).id);
+
 console.error = erroOriginal;
 
 // o stub do harness nao implementa Component.getString(); o aviso vem do
@@ -221,7 +251,7 @@ ok(aguaFinal === 0, 'nenhuma agua sobrou no fim', aguaFinal + ' blocos');
 ok(H.agua === null, 'estado da enchente limpo', H.agua ? 'preso' : 'ok');
 
 // cobertura de eventos novos
-const novos = ['calmaria', 'relogio', 'respiro', 'perseguicao', 'fita', 'aguasobe', 'nadarEscuro', 'correnteza'];
+const novos = ['calmaria', 'relogio', 'respiro', 'perseguicao', 'fita', 'enchente', 'nadarEscuro', 'correnteza'];
 const disparados = new Set(H.log);
 const zerados = novos.filter((k) => !disparados.has(k));
 if (process.env.DBG) {

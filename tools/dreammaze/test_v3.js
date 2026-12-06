@@ -117,7 +117,7 @@ console.log('\n2) material por andar');
   ok(f3.size === 1 && f3.has('minecraft:smooth_quartz'), 'andar 3 so smooth_quartz', [...f3].join());
   ok(f4.size === 2 && f4.has('minecraft:deepslate_bricks') && f4.has('minecraft:cracked_deepslate_bricks'),
     'andar 4 mistura deepslate_bricks + cracked', [...f4].map((s) => s.split(':')[1]).join(' '));
-  ok(!C.floorMix[0] && !C.floorMix[6], 'andares 1 e 7+ usam a mistura de pedra');
+  ok(!C.floorMix[0] && C.floorMix[6] && C.floorMix[6].some(function (x) { return x.id === 'minecraft:mud_bricks' }), 'andar 1 pedra; andar 7 lama');
 }
 
 // ------------------------------------------- 3. construcao real por andar --
