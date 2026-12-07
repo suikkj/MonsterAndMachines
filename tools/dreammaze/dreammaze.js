@@ -2256,10 +2256,79 @@
     return out
   }
 
+  // ---- persistencia fatiada ------------------------------------------------
+  // O NBT usa writeUTF (teto de 65.535 bytes por string). O mapa `pasted`
+  // chegou a 390 KB e derrubava a gravacao inteira do server.nbt. Cada pedaco
+  // fica em 16 mil caracteres (~48 KB no pior caso UTF-8) e o numero de
+  // pedacos vai em base + '.n'.
+  var PERSIST_CHUNK = 16000
+  var PERSIST_MAX = 2000000
+
+  function putFatiado(pd, base, obj) {
+    var s = JSON.stringify(obj || {})
+    if (s.length > PERSIST_MAX) {
+      console.error('[DreamMaze] persist: ' + base + ' grande demais (' + s.length + '), ignorado')
+      return false
+    }
+    var n = Math.ceil(s.length / PERSIST_CHUNK)
+    var i, ped
+    for (i = 0; i < n; i++) {
+      ped = s.substring(i * PERSIST_CHUNK, (i + 1) * PERSIST_CHUNK)
+      if (ped.length > 60000) {
+        console.error('[DreamMaze] persist: fatia grande em ' + base + '.' + i)
+        return false
+      }
+      pd.putString(base + '.' + i, ped)
+    }
+    var antigo = 0
+    try { antigo = pd.getInt(base + '.n') | 0 } catch (e0) { antigo = 0 }
+    for (i = n; i < antigo; i++) { try { pd.remove(base + '.' + i) } catch (e1) { } }
+    pd.putInt(base + '.n', n)
+    try { pd.remove(base) } catch (e2) { }
+    return true
+  }
+
+  function getFatiado(pd, base) {
+    var n = 0
+    try { n = pd.getInt(base + '.n') | 0 } catch (e0) { n = 0 }
+    if (n <= 0) return null
+    var s = '', i, ped
+    for (i = 0; i < n; i++) {
+      try { ped = String(pd.getString(base + '.' + i) || '') } catch (e1) { ped = '' }
+      if (!ped) {
+        console.error('[DreamMaze] persist: fatia ' + i + ' de ' + base + ' ausente')
+        return {}
+      }
+      s += ped
+    }
+    try { return JSON.parse(s) } catch (e2) {
+      console.error('[DreamMaze] persist: JSON invalido em ' + base)
+      return {}
+    }
+  }
+
+  // le o formato novo; se nao existe, le o antigo, migra e limpa a chave velha
+  function lerPersist(pd, base, antiga) {
+    var novo = getFatiado(pd, base)
+    if (novo !== null) return novo
+    try {
+      var raw = String(pd.getString(antiga) || '')
+      if (!raw) return {}
+      var obj = JSON.parse(raw)
+      if (putFatiado(pd, base, obj)) {
+        try { pd.putString(antiga, '') } catch (e1) { }
+      }
+      return obj
+    } catch (e2) { return {} }
+  }
+
   function chavePasted(cx, cz, f) { return f + ':' + cx + ',' + cz }
 
   function markPasted(cx, cz, f) {
-    if (DMZ.pastedN > 50000) { DMZ.pasted = {}; DMZ.pastedN = 0 }
+    if (DMZ.pastedN > 44000) {
+      DMZ.pasted = podaMapa(DMZ.pasted, 36000)
+      DMZ.pastedN = 36000
+    }
     var k = chavePasted(cx, cz, f)
     if (!DMZ.pasted[k]) { DMZ.pasted[k] = 1; DMZ.pastedN++; DMZ.dirtyPasted = true }
   }
@@ -3123,23 +3192,29 @@
   // ------------------------------------------------------------- persist ----
   function saveMods(server, forcar) {
     if (!DMZ.dirty && !DMZ.dirtyPasted) return
+    var pd = server.persistentData
     try {
       if (DMZ.dirty) {
-        server.persistentData.putString('dreammaze.mods.v2', JSON.stringify(DMZ.mods))
+        if (putFatiado(pd, 'dreammaze.mods.v3', DMZ.mods)) {
+          try { pd.putString('dreammaze.mods.v2', '') } catch (e0) { }
+        }
         try {
           DMZ.lootGasto = podaMapa(DMZ.lootGasto || {}, 20000)
-          server.persistentData.putString('dreammaze.loot.v1', JSON.stringify(DMZ.lootGasto))
+          if (putFatiado(pd, 'dreammaze.loot.v2', DMZ.lootGasto)) {
+            try { pd.putString('dreammaze.loot.v1', '') } catch (e2) { }
+          }
         } catch (el) { }
       }
-      // marca de colagem: 50 mil chaves ~ 1 MB. Gravar a cada chunk era o tipo
-      // de escrita que derrubou o servidor; 60 s ou desligamento basta.
       var agoraP = Date.now()
       if (DMZ.dirtyPasted && (forcar || !DMZ.pastSave || agoraP - DMZ.pastSave > 60000)) {
         try {
-          DMZ.pasted = podaMapa(DMZ.pasted || {}, 50000)
-          server.persistentData.putString('dreammaze.pasted.v1', JSON.stringify(DMZ.pasted))
-          DMZ.pastSave = agoraP
-          DMZ.dirtyPasted = false
+          DMZ.pasted = podaMapa(DMZ.pasted || {}, 40000)
+          DMZ.pastedN = Object.keys(DMZ.pasted).length
+          if (putFatiado(pd, 'dreammaze.pasted.v2', DMZ.pasted)) {
+            try { pd.putString('dreammaze.pasted.v1', '') } catch (e1) { }
+            DMZ.pastSave = agoraP
+            DMZ.dirtyPasted = false
+          }
         } catch (ep2) { }
       }
       DMZ.dirty = false
@@ -3158,26 +3233,20 @@
     DMZ.roomCache = {}
     DMZ.roomN = 0
     try {
-      var rawLoot = server.persistentData.getString('dreammaze.loot.v1')
-      if (rawLoot) {
-        var lido = JSON.parse(rawLoot)
-        if (!DMZ.lootGasto) DMZ.lootGasto = {}
-        var lk
-        for (lk in lido) DMZ.lootGasto[lk] = lido[lk]
+      var lido = lerPersist(server.persistentData, 'dreammaze.loot.v2', 'dreammaze.loot.v1')
+      if (!DMZ.lootGasto) DMZ.lootGasto = {}
+      var lk
+      for (lk in lido) DMZ.lootGasto[lk] = lido[lk]
+      var lidoP = lerPersist(server.persistentData, 'dreammaze.pasted.v2', 'dreammaze.pasted.v1')
+      if (!DMZ.pasted) DMZ.pasted = {}
+      var pk
+      for (pk in lidoP) {
+        // esgoto de layout antigo (grade de 12) nao pode continuar marcado:
+        // sem isso a marca antiga vence a sonda v3 e o esgoto nunca e' refeito
+        if (pk.indexOf('-1:') === 0) continue
+        DMZ.pasted[pk] = lidoP[pk]
       }
-      var rawPst = server.persistentData.getString('dreammaze.pasted.v1')
-      if (rawPst) {
-        var lidoP = JSON.parse(rawPst)
-        if (!DMZ.pasted) DMZ.pasted = {}
-        var pk
-        for (pk in lidoP) {
-          // esgoto de layout antigo (grade de 12) nao pode continuar marcado:
-          // sem isso a marca antiga vence a sonda v3 e o esgoto nunca e' refeito
-          if (pk.indexOf('-1:') === 0) continue
-          DMZ.pasted[pk] = lidoP[pk]
-        }
-        DMZ.pastedN = Object.keys(DMZ.pasted).length
-      }
+      DMZ.pastedN = Object.keys(DMZ.pasted).length
     } catch (ell) { }
     DMZ.eff = {}
     DMZ.effCount = 0
@@ -3189,13 +3258,10 @@
     // parede errada -> descarta tudo o que nao for do formato v2
     if (DMZ.modsVer !== 2) { DMZ.mods = {}; DMZ.modsVer = 2; DMZ.dirty = true }
     try {
-      var raw = server.persistentData.getString('dreammaze.mods.v2')
-      if (raw && raw.length > 2) {
-        var lidoM = JSON.parse(raw)
-        if (!DMZ.mods) DMZ.mods = {}
-        var mk2
-        for (mk2 in lidoM) DMZ.mods[mk2] = lidoM[mk2]
-      }
+      var lidoM = lerPersist(server.persistentData, 'dreammaze.mods.v3', 'dreammaze.mods.v2')
+      if (!DMZ.mods) DMZ.mods = {}
+      var mk2
+      for (mk2 in lidoM) DMZ.mods[mk2] = lidoM[mk2]
     } catch (e) { console.error('[DreamMaze] load mods: ' + e) }
     console.info('[DreamMaze] overlay carregado: ' + Object.keys(DMZ.mods).length + ' paredes alteradas')
   }
@@ -3929,6 +3995,7 @@
     stepAnims: stepAnims,
     structMats: MATS,
     lore: LORE, loreNbt: loreNbt,
+    persistPut: putFatiado, persistGet: getFatiado, lerPersist: lerPersist,
     isStructurePos: isStructurePos,
     blockIdOf: blockIdOf,
     dreamLevel: dreamLevel,

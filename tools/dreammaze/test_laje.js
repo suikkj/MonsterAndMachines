@@ -116,14 +116,21 @@ console.log('\n3) zona da sala (casca x interior)');
 console.log('\n4) lootGasto persiste e nao volta na re-colagem');
 {
   const srv = {
-    persistentData: { _m: {}, getString(k) { return this._m[k] || ''; }, putString(k, v) { this._m[k] = v; }, putInt() { }, getInt() { return 0; } },
+    persistentData: {
+      _m: {},
+      getString(k) { return this._m[k] || ''; },
+      putString(k, v) { this._m[k] = v; },
+      getInt(k) { return this._m[k] | 0; },
+      putInt(k, v) { this._m[k] = v | 0; },
+      remove(k) { delete this._m[k]; }
+    },
     getPlayerList() { return { getPlayers: () => ({ size: () => 0, get: () => null }) }; },
     getAllLevels() { return { iterator: () => ({ hasNext: () => false, next: () => null }) }; },
   };
   DMZ.lootGasto = { '10,25,10': 1 };
   DMZ.dirty = true;
   A.saveMods(srv);
-  ok(!!srv.persistentData.getString('dreammaze.loot.v1'), 'gravou no persistentData');
+  ok((srv.persistentData.getInt('dreammaze.loot.v2.n') | 0) > 0, 'gravou no persistentData (fatiado)');
 
   DMZ.lootGasto = {};
   A.loadMods(srv);

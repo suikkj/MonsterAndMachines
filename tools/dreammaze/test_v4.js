@@ -319,6 +319,57 @@ console.log('6) esgoto abaixo do Y:0');
   }
 }
 
+console.log('\npersist');
+class PD {
+  constructor() { this.m = {}; this.max = 65535; }
+  putString(k, v) {
+    const s = String(v);
+    const b = Buffer.byteLength(s, 'utf8');
+    if (b > this.max) throw new Error('UTFDataFormatException: encoded string too long: ' + b);
+    this.m[k] = s;
+  }
+  getString(k) { return this.m[k] || ''; }
+  putInt(k, v) { this.m[k] = v | 0; }
+  getInt(k) { return this.m[k] | 0; }
+  remove(k) { delete this.m[k]; }
+}
+let velho = '{';
+for (let i = 0; i < 19000; i++) { if (i) velho += ','; velho += '"3:' + i + ',0":1'; }
+velho += '}';
+const pdNeg = new PD();
+let negFalhou = false;
+try { pdNeg.putString('dreammaze.pasted.v1', velho); } catch (e) { negFalhou = true; }
+ok(negFalhou, 'stub rejeita a string antiga de 390KB', Buffer.byteLength(velho, 'utf8') + ' B');
+
+const pd = new PD();
+const grande = {};
+for (let i = 0; i < 40000; i++) grande['3:' + i + ',0'] = 1;
+ok(A.persistPut(pd, 'dreammaze.pasted.v2', grande), 'fatiou 40k');
+const nFatias = pd.getInt('dreammaze.pasted.v2.n');
+let maxFatia = 0;
+for (let i = 0; i < nFatias; i++) maxFatia = Math.max(maxFatia, Buffer.byteLength(pd.getString('dreammaze.pasted.v2.' + i), 'utf8'));
+ok(maxFatia <= 60000, 'fatias abaixo de 60k', maxFatia + ' B / ' + nFatias + ' fatias');
+ok(Object.keys(A.persistGet(pd, 'dreammaze.pasted.v2')).length === 40000, 'ida e volta 40k');
+
+const pd2 = new PD();
+pd2.m['dreammaze.pasted.v1'] = velho;
+const mig = A.lerPersist(pd2, 'dreammaze.pasted.v2', 'dreammaze.pasted.v1');
+ok(Object.keys(mig).length === 19000, 'migrou 19k', Object.keys(mig).length);
+ok(pd2.getString('dreammaze.pasted.v1') === '', 'v1 limpa');
+
+const pd3 = new PD();
+for (let i = 0; i < 5; i++) pd3.putString('x.' + i, '{"k":1}');
+pd3.putInt('x.n', 5);
+A.persistPut(pd3, 'x', { a: 1 });
+ok(pd3.getInt('x.n') === 1, 'encolheu .n', pd3.getInt('x.n'));
+ok(!pd3.m['x.1'], 'fatia extra removida');
+
+const pd4 = new PD();
+pd4.putInt('y.n', 2);
+pd4.putString('y.0', '{"a":1}');
+ok(Object.keys(A.persistGet(pd4, 'y')).length === 0, 'fatia faltante -> vazio');
+
+
 console.log('\nlore');
 function snbtBalance(str) {
   let d = 0, b = 0, inq = false;
