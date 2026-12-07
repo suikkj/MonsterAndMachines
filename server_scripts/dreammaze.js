@@ -2116,6 +2116,122 @@
     return n
   }
 
+  // ---- baus de lore (Sophisticated Storage) -------------------------------
+  // O blockstate nao tem cor: tudo mora no block entity `storageWrapper`
+  // (mainColor/accentColor/contents). Os valores abaixo saem do jar do servidor
+  // (sophisticatedstorage 1.21.1-1.6.24.2256), nao de chute.
+  var LORE_CHEST = null
+  var LORE = [
+    {
+      id: 'iselin', f: 0, x: 198, z: 198, cor: -7785800,   // roxo 0xFF8932B8
+      autor: 'Iselin', titulo: 'Thalia?',
+      paginas: [
+        'A gente se perdeu faz um tempo  e eu não consigo voltar pro começo do labirinto. Eu não sei onde você tá, você não responde as minhas mensagens e eu to ficando preocupada.',
+        'Você deve sentir o meu cheiro então se você ler isso aqui, me manda mensagem.',
+        'Te amo'
+      ]
+    },
+    {
+      id: 'eris', f: 4, x: 246, z: 102, cor: -75715,      // amarelo 0xFFFED83D
+      autor: 'Eris', titulo: 'Salas',
+      paginas: ['4 andar - 1 Andar - Subsolo - 8 Andar - 3 Andar - 5 Andar - 2 Andar - 7 Andar - 6 Andar']
+    },
+    {
+      id: 'carlito', f: 8, x: 150, z: 246, cor: -425955,  // laranja 0xFFF9801D
+      autor: 'Carlito', titulo: 'O livro que eu não escrevi',
+      paginas: [
+        'Não tente se esconder. Isso não vai funcionar. Eu tentei correr, mas não deu certo. Tentei dialogar e funcionou menos ainda. Eu não sei o que isso é nem o que eu deveria estar fazendo.',
+        'Independente do que precisar fazer, não vá ao 10ª Andar. Ele não vai te deixar ir.'
+      ]
+    }
+  ]
+
+  function snbtStr(s) {
+    return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"'
+  }
+
+  function loreNbt(def) {
+    var pages = []
+    for (var i = 0; i < def.paginas.length; i++) pages.push('{raw:' + snbtStr(def.paginas[i]) + '}')
+    var item = '{Slot:0,id:"minecraft:written_book",count:1,components:{"minecraft:written_book_content":{title:{raw:' +
+      snbtStr(def.titulo) + '},author:' + snbtStr(def.autor) + ',pages:[' + pages.join(',') + '],resolved:true}}}'
+    return '{storageWrapper:{mainColor:' + def.cor + ',accentColor:' + def.cor +
+      ',numberOfInventorySlots:27,contents:{Size:27,Items:[' + item + ']}}}'
+  }
+
+  function loreChestState() {
+    if (!LORE_CHEST) {
+      try { LORE_CHEST = stateOf('sophisticatedstorage:chest') } catch (eL) { LORE_CHEST = null }
+    }
+    return LORE_CHEST
+  }
+
+  function placeLoreChest(level, x, y, z, def) {
+    var st = loreChestState()
+    if (!st) return false
+    try { level.setBlock(new BP(x, y, z), st, 3) } catch (e1) { return false }
+    var srv = null
+    try { srv = level.getServer() } catch (e2) { srv = null }
+    if (!srv) return false
+    try {
+      srv.runCommandSilent('execute in ' + DIM_ID + ' run data merge block ' + x + ' ' + y + ' ' + z + ' ' + loreNbt(def))
+    } catch (e3) { console.error('[DreamMaze] lore nbt: ' + e3); return false }
+    // confirma no block entity: se o NBT nao entrou, nao marca e tenta de novo
+    var okLivro = true, verificavel = false
+    try {
+      var be = level.getBlockEntity(new BP(x, y, z))
+      if (be) {
+        var w = be.getStorageWrapper()
+        var h = w ? w.getInventoryHandler() : null
+        var st0 = h ? h.getStackInSlot(0) : null
+        verificavel = true
+        okLivro = !!st0 && !st0.isEmpty()
+      }
+    } catch (e5) { verificavel = false }
+    if (verificavel && !okLivro) {
+      console.error('[DreamMaze] lore: livro nao entrou em ' + x + ',' + y + ',' + z)
+      return false
+    }
+    if (!verificavel) console.warn('[DreamMaze] lore: sem API para verificar o livro em ' + x + ',' + y + ',' + z)
+    try { if (!DMZ.lootGasto) DMZ.lootGasto = {}; DMZ.lootGasto[x + ',' + y + ',' + z] = 1; DMZ.dirty = true } catch (e4) { }
+    return true
+  }
+
+  // Nasce uma vez por chunk-alvo; se o bau ja esta la, nao recria.
+  function buildLore(level, cx, cz, f, bits) {
+    var bx = cx * 16, bz = cz * 16
+    var tx = Math.floor(cx / TILE_CHUNKS), tz = Math.floor(cz / TILE_CHUNKS)
+    var y0 = f * FPITCH + PLATE
+    var rooms = roomsNear(bx + 8, bz + 8, f)
+    var i, def, best, bd, lx, lz, x, z, cur, abaixo, d
+    for (i = 0; i < LORE.length; i++) {
+      def = LORE[i]
+      if (def.f !== f) continue
+      if ((def.x >> 4) !== cx || (def.z >> 4) !== cz) continue
+      best = null; bd = 1e9
+      for (lz = 0; lz < 16; lz++) {
+        for (lx = 0; lx < 16; lx++) {
+          x = bx + lx; z = bz + lz
+          if (mod(x, CELLP) !== 6 || mod(z, CELLP) !== 6) continue
+          if (wallAt(mod(x, TILE), mod(z, TILE), bits, f, tx, tz)) continue
+          if (isStairCore(x, z, f, tx, tz)) continue
+          if (rooms.length && inRoom(rooms, x, z)) continue
+          cur = level.getBlockState(new BP(x, y0, z))
+          if (mesmoBloco(cur, loreChestState())) { best = null; bd = -1; break }
+          if (cur && !cur.isAir()) continue
+          abaixo = level.getBlockState(new BP(x, y0 - 1, z))
+          if (!abaixo || abaixo.isAir()) continue
+          d = (x - def.x) * (x - def.x) + (z - def.z) * (z - def.z)
+          if (d < bd) { bd = d; best = [x, z] }
+        }
+        if (bd < 0) break
+      }
+      if (bd < 0 || !best) continue
+      if (DMZ.lootGasto && DMZ.lootGasto[best[0] + ',' + y0 + ',' + best[1]]) continue
+      placeLoreChest(level, best[0], y0, best[1], def)
+    }
+  }
+
   // estado atual e' o mesmo bloco? (evita recriar block entity de baú)
   function mesmoBloco(cur, st) {
     if (!cur || !st) return false
@@ -2364,6 +2480,7 @@
     buildStairs(level, tx, tz, f, bx, bz)
     buildTrees(level, cx, cz, f)
     if (f !== NARROW_FLOOR) buildChests(level, cx, cz, f, bits)
+    buildLore(level, cx, cz, f, bits)
     buildLamps(level, cx, cz, f, bits)
     buildHiddenLight(level, cx, cz, f, bits)
     markPasted(cx, cz, f)
@@ -3811,6 +3928,7 @@
     queueWallAnim: queueWallAnim,
     stepAnims: stepAnims,
     structMats: MATS,
+    lore: LORE, loreNbt: loreNbt,
     isStructurePos: isStructurePos,
     blockIdOf: blockIdOf,
     dreamLevel: dreamLevel,
@@ -4000,6 +4118,26 @@
     }
   }
 
+  function loreCmd(ctx, id) {
+    var p = null
+    try { p = ctx.source.player } catch (e1) { p = null }
+    if (!p) { try { p = ctx.source.getPlayer() } catch (e2) { p = null } }
+    if (!p) { msg(ctx, '§cUse em jogo'); return 0 }
+    var l = p.level
+    if (String(l.dimension).indexOf('dreammaze') < 0) { msg(ctx, '§cVoce nao esta no DreamMaze'); return 0 }
+    var px = Math.floor(p.x), py = Math.floor(p.y), pz = Math.floor(p.z)
+    var n = 0, i, def, x, z
+    for (i = 0; i < LORE.length; i++) {
+      def = LORE[i]
+      if (id && def.id !== id) continue
+      x = px + n * 2; z = pz
+      if (!isAirAt(l, x, py, z)) { x = px; z = pz + n * 2 }
+      if (placeLoreChest(l, x, py, z, def)) n++
+    }
+    msg(ctx, '§5Baus de lore colocados: §f' + n)
+    return n ? 1 : 0
+  }
+
   if (needReg('cmd')) try {
     ServerEvents.commandRegistry(function (event) {
       var C = event.commands
@@ -4030,6 +4168,12 @@
             .then(C.argument('raio', A.INTEGER.create(event))
               .executes(function (ctx) { return remodel(ctx, A.INTEGER.getResult(ctx, 'raio')) }))
             .then(C.literal('stop').executes(function (ctx) { return stopRemodel(ctx) })))
+          .then(C.literal('lore')
+            .requires(function (src) { return src.hasPermission(2) })
+            .executes(function (ctx) { return loreCmd(ctx, null) })
+            .then(C.literal('iselin').executes(function (ctx) { return loreCmd(ctx, 'iselin') }))
+            .then(C.literal('eris').executes(function (ctx) { return loreCmd(ctx, 'eris') }))
+            .then(C.literal('carlito').executes(function (ctx) { return loreCmd(ctx, 'carlito') })))
           .then(C.literal('reset')
             .requires(function (src) { return src.hasPermission(2) })
             .executes(function (ctx) { return reset(ctx) }))

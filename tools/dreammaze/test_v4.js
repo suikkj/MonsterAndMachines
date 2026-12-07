@@ -33,6 +33,7 @@ const registry = {
   'minecraft:water': { air: false },
   'minecraft:lantern': { air: false },
   'minecraft:netherrack': { air: false },
+  'sophisticatedstorage:chest': { air: false },
   'minecraft:oak_leaves': { air: false },
 };
 for (const r of JSON.parse(fs.readFileSync(__dirname + '/rooms_data.json', 'utf8'))) {
@@ -317,6 +318,33 @@ console.log('6) esgoto abaixo do Y:0');
     ok(frac >= 0.8, '80%+ dos saloes num componente conexo', Math.round(frac * 100) + '% (' + vis.size + '/' + abertas.length + ')');
   }
 }
+
+console.log('\nlore');
+function snbtBalance(str) {
+  let d = 0, b = 0, inq = false;
+  const bs = String.fromCharCode(92);
+  for (let k = 0; k < str.length; k++) {
+    const c = str[k];
+    if (c === bs) { k++; continue; }
+    if (c === '"') { inq = !inq; continue; }
+    if (inq) continue;
+    if (c === '{') d++; else if (c === '}') d--;
+    else if (c === '[') b++; else if (c === ']') b--;
+  }
+  return d === 0 && b === 0;
+}
+
+ok(A.lore && A.lore.length === 3, '3 baus de lore', A.lore && A.lore.length);
+var n0 = A.loreNbt(A.lore[0]);
+ok(n0.indexOf('mainColor:-7785800') >= 0, 'roxo Iselin', n0.slice(0, 60));
+ok(n0.indexOf('author:"Iselin"') >= 0, 'autora Iselin', 'ok');
+ok(n0.indexOf('não') >= 0, 'acento preservado', 'ok');
+ok(n0.indexOf('Slot:0,') >= 0, 'Slot int', 'ok');
+ok(n0.indexOf('contents:{Size:27,Items:[') >= 0, 'contents direto', 'ok');
+ok(snbtBalance(n0), 'SNBT balanceado', n0.length + ' chars');
+ok(A.loreNbt(A.lore[1]).indexOf('mainColor:-75715') >= 0, 'amarelo Eris', 'ok');
+ok(A.loreNbt(A.lore[2]).indexOf('mainColor:-425955') >= 0, 'laranja Carlito', 'ok');
+ok(A.loreNbt(A.lore[2]).indexOf('10ª Andar') >= 0, 'texto do Carlito', 'ok');
 
 console.log('\n' + (fails === 0 ? 'RESULTADO: TODAS AS VERIFICACOES PASSARAM' : 'RESULTADO: ' + fails + ' FALHA(S)') + '  (' + checks + ' checagens)');
 process.exit(fails === 0 ? 0 : 1);
