@@ -1252,6 +1252,8 @@
   DMZ.plates = {}
   DMZ.retry = {}
   DMZ.lootGasto = DMZ.lootGasto || {}
+  DMZ.loreCache = DMZ.loreCache || {}
+  DMZ.loreN = DMZ.loreN || 0
   // 'f:cx,cz' -> 1: chunk ja recebeu a sala. Fonte de verdade PERSISTIDA: a
   // sonda no mundo falhava quando o jogador quebrava a parede e o chunk era
   // repintado, fazendo o cultivo "ir e voltar". Vive no persistentData.
@@ -2123,7 +2125,7 @@
   var LORE_CHEST = null
   var LORE = [
     {
-      id: 'iselin', f: 0, x: 198, z: 198, cor: -7785800,   // roxo 0xFF8932B8
+      id: 'iselin', faixa: [0, 2], cor: -7785800,   // roxo 0xFF8932B8
       autor: 'Iselin', titulo: 'Thalia?',
       paginas: [
         'A gente se perdeu faz um tempo  e eu não consigo voltar pro começo do labirinto. Eu não sei onde você tá, você não responde as minhas mensagens e eu to ficando preocupada.',
@@ -2132,12 +2134,12 @@
       ]
     },
     {
-      id: 'eris', f: 4, x: 246, z: 102, cor: -75715,      // amarelo 0xFFFED83D
+      id: 'eris', faixa: [0, 9], cor: -75715,      // amarelo 0xFFFED83D
       autor: 'Eris', titulo: 'Salas',
       paginas: ['4 andar - 1 Andar - Subsolo - 8 Andar - 3 Andar - 5 Andar - 2 Andar - 7 Andar - 6 Andar']
     },
     {
-      id: 'carlito', f: 8, x: 150, z: 246, cor: -425955,  // laranja 0xFFF9801D
+      id: 'carlito', faixa: [5, 8], cor: -425955,  // laranja 0xFFF9801D
       autor: 'Carlito', titulo: 'O livro que eu não escrevi',
       paginas: [
         'Não tente se esconder. Isso não vai funcionar. Eu tentei correr, mas não deu certo. Tentei dialogar e funcionou menos ainda. Eu não sei o que isso é nem o que eu deveria estar fazendo.',
@@ -2197,38 +2199,70 @@
     return true
   }
 
+  // 15% por REGIAO de 128x128 (64 chunks), deterministico. A regiao tem no
+  // maximo UM bau de lore; o hash escolhe qual livro e em que andar.
+  var LORE_CHANCE = 15
+
+  function loreAt(rx, rz) {
+    var key = rx + '_' + rz
+    if (DMZ.loreCache[key] !== undefined) return DMZ.loreCache[key]
+    var h = seedOf(rx, rz, 0, 0x10E)
+    var out = null
+    if ((h % 100) < LORE_CHANCE) {
+      var def = LORE[(h >>> 7) % LORE.length]
+      var f0 = def.faixa[0] | 0
+      var f1 = def.faixa[1] | 0
+      var f = f0 + ((h >>> 13) % (f1 - f0 + 1))
+      var bx = Math.ceil((rx * ROOM_REGION) / CELLP) * CELLP
+      var bz = Math.ceil((rz * ROOM_REGION) / CELLP) * CELLP
+      var k1 = (h >>> 9) % 9
+      var k2 = (h >>> 17) % 9
+      out = { id: def.id, def: def, f: f, x: bx + k1 * CELLP + 6, z: bz + k2 * CELLP + 6 }
+    }
+    if (DMZ.loreN > 4000) { DMZ.loreCache = {}; DMZ.loreN = 0 }
+    DMZ.loreCache[key] = out
+    DMZ.loreN++
+    return out
+  }
+
   // Nasce uma vez por chunk-alvo; se o bau ja esta la, nao recria.
   function buildLore(level, cx, cz, f, bits) {
     var bx = cx * 16, bz = cz * 16
     var tx = Math.floor(cx / TILE_CHUNKS), tz = Math.floor(cz / TILE_CHUNKS)
     var y0 = f * FPITCH + PLATE
     var rooms = roomsNear(bx + 8, bz + 8, f)
-    var i, def, best, bd, lx, lz, x, z, cur, abaixo, d
-    for (i = 0; i < LORE.length; i++) {
-      def = LORE[i]
-      if (def.f !== f) continue
-      if ((def.x >> 4) !== cx || (def.z >> 4) !== cz) continue
-      best = null; bd = 1e9
-      for (lz = 0; lz < 16; lz++) {
-        for (lx = 0; lx < 16; lx++) {
-          x = bx + lx; z = bz + lz
-          if (mod(x, CELLP) !== 6 || mod(z, CELLP) !== 6) continue
-          if (wallAt(mod(x, TILE), mod(z, TILE), bits, f, tx, tz)) continue
-          if (isStairCore(x, z, f, tx, tz)) continue
-          if (rooms.length && inRoom(rooms, x, z)) continue
-          cur = level.getBlockState(new BP(x, y0, z))
-          if (mesmoBloco(cur, loreChestState())) { best = null; bd = -1; break }
-          if (cur && !cur.isAir()) continue
-          abaixo = level.getBlockState(new BP(x, y0 - 1, z))
-          if (!abaixo || abaixo.isAir()) continue
-          d = (x - def.x) * (x - def.x) + (z - def.z) * (z - def.z)
-          if (d < bd) { bd = d; best = [x, z] }
+    var rx0 = Math.floor((bx - ROOM_REGION) / ROOM_REGION)
+    var rx1 = Math.floor((bx + 15) / ROOM_REGION)
+    var rz0 = Math.floor((bz - ROOM_REGION) / ROOM_REGION)
+    var rz1 = Math.floor((bz + 15) / ROOM_REGION)
+    var rx, rz, e, best, bd, lx, lz, x, z, cur, abaixo, d
+    for (rx = rx0; rx <= rx1; rx++) {
+      for (rz = rz0; rz <= rz1; rz++) {
+        e = loreAt(rx, rz)
+        if (!e || e.f !== f) continue
+        if (e.x < bx || e.x > bx + 15 || e.z < bz || e.z > bz + 15) continue
+        best = null; bd = 1e9
+        for (lz = 0; lz < 16; lz++) {
+          for (lx = 0; lx < 16; lx++) {
+            x = bx + lx; z = bz + lz
+            if (mod(x, CELLP) !== 6 || mod(z, CELLP) !== 6) continue
+            if (wallAt(mod(x, TILE), mod(z, TILE), bits, f, tx, tz)) continue
+            if (isStairCore(x, z, f, tx, tz)) continue
+            if (rooms.length && inRoom(rooms, x, z)) continue
+            cur = level.getBlockState(new BP(x, y0, z))
+            if (mesmoBloco(cur, loreChestState())) { best = null; bd = -1; break }
+            if (cur && !cur.isAir()) continue
+            abaixo = level.getBlockState(new BP(x, y0 - 1, z))
+            if (!abaixo || abaixo.isAir()) continue
+            d = (x - e.x) * (x - e.x) + (z - e.z) * (z - e.z)
+            if (d < bd) { bd = d; best = [x, z] }
+          }
+          if (bd < 0) break
         }
-        if (bd < 0) break
+        if (bd < 0 || !best) continue
+        if (DMZ.lootGasto && DMZ.lootGasto[best[0] + ',' + y0 + ',' + best[1]]) continue
+        placeLoreChest(level, best[0], y0, best[1], e.def)
       }
-      if (bd < 0 || !best) continue
-      if (DMZ.lootGasto && DMZ.lootGasto[best[0] + ',' + y0 + ',' + best[1]]) continue
-      placeLoreChest(level, best[0], y0, best[1], def)
     }
   }
 
@@ -3232,6 +3266,8 @@
     DMZ.lvlSrv = null
     DMZ.roomCache = {}
     DMZ.roomN = 0
+    DMZ.loreCache = {}
+    DMZ.loreN = 0
     try {
       var lido = lerPersist(server.persistentData, 'dreammaze.loot.v2', 'dreammaze.loot.v1')
       if (!DMZ.lootGasto) DMZ.lootGasto = {}
@@ -3996,6 +4032,7 @@
     structMats: MATS,
     lore: LORE, loreNbt: loreNbt,
     persistPut: putFatiado, persistGet: getFatiado, lerPersist: lerPersist,
+    loreAt: loreAt, loreChance: LORE_CHANCE,
     isStructurePos: isStructurePos,
     blockIdOf: blockIdOf,
     dreamLevel: dreamLevel,

@@ -370,6 +370,24 @@ pd4.putString('y.0', '{"a":1}');
 ok(Object.keys(A.persistGet(pd4, 'y')).length === 0, 'fatia faltante -> vazio');
 
 
+console.log('\nlore 15%');
+let nL = 0, idsL = {}, fora = 0;
+for (let rx = -25; rx < 25; rx++) for (let rz = -25; rz < 25; rz++) {
+  const e = A.loreAt(rx, rz);
+  if (!e) continue;
+  nL++;
+  idsL[e.id] = (idsL[e.id] || 0) + 1;
+  if (e.f < e.def.faixa[0] || e.f > e.def.faixa[1]) fora++;
+  if ((((e.x % 12) + 12) % 12) !== 6 || (((e.z % 12) + 12) % 12) !== 6) fora++;
+}
+const frL = nL / 2500;
+ok(frL > 0.12 && frL < 0.18, '~15% por regiao', (frL * 100).toFixed(2) + '% (' + nL + '/2500)');
+ok(Object.keys(idsL).length === 3, '3 livros sorteados', JSON.stringify(idsL));
+ok(fora === 0, 'andar na faixa e centro de celula', fora);
+ok(A.loreChance === 15, 'LORE_CHANCE=15', A.loreChance);
+ok(JSON.stringify(A.loreAt(7, -3)) === JSON.stringify(A.loreAt(7, -3)), 'deterministico');
+
+
 console.log('\nlore');
 function snbtBalance(str) {
   let d = 0, b = 0, inq = false;
