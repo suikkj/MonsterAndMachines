@@ -377,13 +377,19 @@ for (let rx = -25; rx < 25; rx++) for (let rz = -25; rz < 25; rz++) {
   if (!e) continue;
   nL++;
   idsL[e.id] = (idsL[e.id] || 0) + 1;
-  if (e.f < e.def.faixa[0] || e.f > e.def.faixa[1]) fora++;
+  if (e.f < 0 || e.f > 8) fora++;
   if ((((e.x % 12) + 12) % 12) !== 6 || (((e.z % 12) + 12) % 12) !== 6) fora++;
 }
 const frL = nL / 2500;
 ok(frL > 0.12 && frL < 0.18, '~15% por regiao', (frL * 100).toFixed(2) + '% (' + nL + '/2500)');
 ok(Object.keys(idsL).length === 3, '3 livros sorteados', JSON.stringify(idsL));
-ok(fora === 0, 'andar na faixa e centro de celula', fora);
+const ids4 = {};
+for (let rx = -25; rx < 25; rx++) for (let rz = -25; rz < 25; rz++) {
+  const e4 = A.loreAt(rx, rz);
+  if (e4 && e4.f === 3) ids4[e4.id] = 1;
+}
+ok(Object.keys(ids4).length === 3, 'andar 4 tem os 3 livros', JSON.stringify(ids4));
+ok(fora === 0, 'andar 0..8 e centro de celula', fora);
 ok(A.loreChance === 15, 'LORE_CHANCE=15', A.loreChance);
 ok(JSON.stringify(A.loreAt(7, -3)) === JSON.stringify(A.loreAt(7, -3)), 'deterministico');
 

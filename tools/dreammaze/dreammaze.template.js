@@ -1196,7 +1196,7 @@
   var LORE_CHEST = null
   var LORE = [
     {
-      id: 'iselin', faixa: [0, 2], cor: -7785800,   // roxo 0xFF8932B8
+      id: 'iselin', cor: -7785800,   // roxo 0xFF8932B8
       autor: 'Iselin', titulo: 'Thalia?',
       paginas: [
         'A gente se perdeu faz um tempo  e eu não consigo voltar pro começo do labirinto. Eu não sei onde você tá, você não responde as minhas mensagens e eu to ficando preocupada.',
@@ -1205,12 +1205,12 @@
       ]
     },
     {
-      id: 'eris', faixa: [0, 9], cor: -75715,      // amarelo 0xFFFED83D
+      id: 'eris', cor: -75715,      // amarelo 0xFFFED83D
       autor: 'Eris', titulo: 'Salas',
       paginas: ['4 andar - 1 Andar - Subsolo - 8 Andar - 3 Andar - 5 Andar - 2 Andar - 7 Andar - 6 Andar']
     },
     {
-      id: 'carlito', faixa: [5, 8], cor: -425955,  // laranja 0xFFF9801D
+      id: 'carlito', cor: -425955,  // laranja 0xFFF9801D
       autor: 'Carlito', titulo: 'O livro que eu não escrevi',
       paginas: [
         'Não tente se esconder. Isso não vai funcionar. Eu tentei correr, mas não deu certo. Tentei dialogar e funcionou menos ainda. Eu não sei o que isso é nem o que eu deveria estar fazendo.',
@@ -1223,11 +1223,26 @@
     return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"'
   }
 
+  // Mesmo padrao do lost_expeditions.js, que ja funciona neste pack.
+  function loreBook(def) {
+    var pages = []
+    for (var i = 0; i < def.paginas.length; i++) {
+      var t = String(def.paginas[i]).split(String.fromCharCode(92)).join('')
+      t = t.split('"').join('').split("'").join('')
+      pages.push("'{\"text\":\"" + t + "\"}'")
+    }
+    var title = String(def.titulo).split(String.fromCharCode(92)).join('').split('"').join('').split("'").join('')
+    var autor = String(def.autor).split(String.fromCharCode(92)).join('').split('"').join('').split("'").join('')
+    var snbt = 'minecraft:written_book[written_book_content={pages:[' + pages.join(',') +
+      '],title:"' + title + '",author:"' + autor + '",resolved:1b}]'
+    return Item.of(snbt)
+  }
+
   function loreNbt(def) {
     var pages = []
     for (var i = 0; i < def.paginas.length; i++) pages.push('{raw:' + snbtStr(def.paginas[i]) + '}')
     var item = '{Slot:0,id:"minecraft:written_book",count:1,components:{"minecraft:written_book_content":{title:{raw:' +
-      snbtStr(def.titulo) + '},author:' + snbtStr(def.autor) + ',pages:[' + pages.join(',') + '],resolved:true}}}'
+      snbtStr(def.titulo) + '},author:' + snbtStr(def.autor) + ',pages:[' + pages.join(',') + '],resolved:1b}}}'
     return '{storageWrapper:{mainColor:' + def.cor + ',accentColor:' + def.cor +
       ',numberOfInventorySlots:27,contents:{Size:27,Items:[' + item + ']}}}'
   }
@@ -1250,6 +1265,21 @@
       srv.runCommandSilent('execute in ' + DIM_ID + ' run data merge block ' + x + ' ' + y + ' ' + z + ' ' + loreNbt(def))
     } catch (e3) { console.error('[DreamMaze] lore nbt: ' + e3); return false }
     // confirma no block entity: se o NBT nao entrou, nao marca e tenta de novo
+    // insere como ItemStack real: data merge sozinho nao atualiza o handler
+    // vivo do Sophisticated Storage, e o bau abre vazio.
+    try {
+      if (typeof Item !== 'undefined') {
+        var livro = loreBook(def)
+        if (livro && !livro.isEmpty()) {
+          var beB = level.getBlockEntity(new BP(x, y, z))
+          if (beB) {
+            var wB = beB.getStorageWrapper()
+            var hB = wB ? wB.getInventoryHandler() : null
+            if (hB) hB.setStackInSlot(0, livro)
+          }
+        }
+      }
+    } catch (eB) { }
     var okLivro = true, verificavel = false
     try {
       var be = level.getBlockEntity(new BP(x, y, z))
@@ -1281,9 +1311,10 @@
     var out = null
     if ((h % 100) < LORE_CHANCE) {
       var def = LORE[(h >>> 7) % LORE.length]
-      var f0 = def.faixa[0] | 0
-      var f1 = def.faixa[1] | 0
-      var f = f0 + ((h >>> 13) % (f1 - f0 + 1))
+      // andar independente do livro (0..8): qualquer um dos tres pode cair
+      // em qualquer andar, inclusive o 4. O 10o fica de fora para nao
+      // contradizer o aviso do Carlito.
+      var f = (h >>> 13) % 9
       var bx = Math.ceil((rx * ROOM_REGION) / CELLP) * CELLP
       var bz = Math.ceil((rz * ROOM_REGION) / CELLP) * CELLP
       var k1 = (h >>> 9) % 9
